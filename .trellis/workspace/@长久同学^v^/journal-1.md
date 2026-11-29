@@ -66,3 +66,9 @@
 - Linux：`collab:active:v0.10.0`；mac：已装（cache + 配置），**待重启** Desktop（2.4.2）。
 - 10:00 的发布前检查保留跑一次（预期报「26–28 无数据」），跑完手动删。
 - 过程小插曲：一次 `git commit --amend` 误把 CHANGELOG 的 staged hunk 带进 journal 提交；已 `reset --mixed` 复原并重做发布提交（未推送前纠正，无影响）。
+
+### 2026-11-29 10:00 · 发布前检查 automation 已触发并删除
+
+- 结果：11-26–11-29 **无协作流量**（metrics 无新行），三条恒等式无可验样本；有流量的 11-24 / 11-25 仍为 `uncounted 0` 且 `raw = kept + noop`。
+- 该检查原为发版闸门，但 0.10.0 已于当日 00:04 发布（CI 46204607473），故不再重复发版。
+- 一次性 automation `aut_2183a274…` 已跑完 1 次并删除。
