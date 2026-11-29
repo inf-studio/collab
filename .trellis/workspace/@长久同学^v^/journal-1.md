@@ -57,3 +57,12 @@
 - Linux：`collab:active:v0.10.0-rc.4`。
 - mac：Desktop 已自动升级到 **2.4.2**（CLI 路径变为 `cli/2.4.2-x64/`）；rc.4 已装（cache + 配置），**待重启**。
 - 11-29 10:00 的发布前检查 automation 保持不变。
+
+## 2026-11-29 · 0.10.0 正式版
+
+- 发布：`v0.10.0`，CI `46204607473` success；dist-tags `latest: 0.10.0`（`next` 仍指 rc.4）。
+- 内容：看板契约、决策清单、metrics 三计数与标记、5 条遗留修复、稳定 keyed 列表（滚动修复）。
+- 数据依据：有流量的 11-24 / 11-25 均 `uncounted = 0` 且 `raw = kept + noop`；11-26–11-28 无协作流量（真空期）。
+- Linux：`collab:active:v0.10.0`；mac：已装（cache + 配置），**待重启** Desktop（2.4.2）。
+- 10:00 的发布前检查保留跑一次（预期报「26–28 无数据」），跑完手动删。
+- 过程小插曲：一次 `git commit --amend` 误把 CHANGELOG 的 staged hunk 带进 journal 提交；已 `reset --mixed` 复原并重做发布提交（未推送前纠正，无影响）。
