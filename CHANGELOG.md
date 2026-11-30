@@ -884,7 +884,7 @@
 
 - **协作自动感知（R1–R5，`src/core/awareness.ts`）**：`context` 注入**末尾**追加一行
   `协作：本工作区候选 N（collab_handoff） · 其它工作区候选 M（collab_broadcast，需提案）`。
-  0.6.0 之后工具齐全，但「何时用哪个通道」仍靠人提醒（实测 A(issues-wt) → B(mojo-studio) 全靠人点）。
+  0.6.0 之后工具齐全，但「何时用哪个通道」仍靠人提醒（实测 A(issues-wt) → B(mojoy-studio) 全靠人点）。
   - N = 同 `ctx.location.directory` 的根会话（排除自己 / 子会话 / 已归档）；M = 其它工作区同口径会话数，
     一次 `session.list` 页内去重；单边为 0 省略该半句，两边都 0 不注入。
   - 抑制：`awareness:"off"`、`[protected*]`、当前会话有**自己发起的未闭环交接**（`from.sid = 自己` 且

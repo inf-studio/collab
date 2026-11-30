@@ -2,7 +2,7 @@
 
 - 状态: open（待排期；0.7 候选）
 - 范围: 本仓（collab 工具/模板）
-- 关联: 提出方 `ses_e0e3d0ffaffeJJdK2CCKLXFm8Z`（mojo-studio 实施方），请求 thread `t_mwn1z6bg_6yd7`；
+- 关联: 提出方 `ses_e0e3d0ffaffeJJdK2CCKLXFm8Z`（mojoy-studio 实施方），请求 thread `t_mwn1z6bg_6yd7`；
   链路 A（muke-interface 提案方）→ B（实施）→ B 内部 local handoff → C（SDK/CLI 专题）
 - 结论先行: 都不是缺陷，是**流程/表达层**的缺口；按影响排序 1 > 2 ≈ 3 > 4 ≈ 5
 

@@ -1551,7 +1551,7 @@ collab_freeze { scope:"session",   target:"ses_…",       freeze:false, confirm
 ### 11.15 协作自动感知（0.7.0）
 
 **为什么**：0.6.0 把工具配齐了，但「什么时候用哪个」仍然靠人提醒——需要帮忙的会话不知道还有别的会话可问，
-跨工作区更是全靠人点。实测链路 A（issues-wt）→ B（mojo-studio）就是一个例子。0.7.0 只补两处**只读**提示：
+跨工作区更是全靠人点。实测链路 A（issues-wt）→ B（mojoy-studio）就是一个例子。0.7.0 只补两处**只读**提示：
 
 #### 11.15.1 需求侧：一行双计数（R1 / R3 / R4 / R5）
 
@@ -1623,7 +1623,7 @@ collab_freeze { scope:"session",   target:"ses_…",       freeze:false, confirm
 
 ### 11.16 交接对接人（`origin`，0.7.0）
 
-**为什么**：真实链路 A(`ses_edc3…`, muke-interface) → B(`ses_e0e3…`, mojo-studio) → C(`ses_e4c0…`) 里，
+**为什么**：真实链路 A(`ses_edc3…`, muke-interface) → B(`ses_e0e3…`, mojoy-studio) → C(`ses_e4c0…`) 里，
 B→C 的记录 `from.sid` 只能是 B，A 只能写在正文里。C 遇阻塞不知道 A 是谁，只能回 B、B 再转 A、A 在别的 thread
 回「等你结论」、B 再指路——**4 跳**才回到问题本身（本可 2 跳）。实测把「对接人 sid + location」写在正文首行后
 一次即通，所以 0.7.0 把它变成记录字段与固定渲染。
