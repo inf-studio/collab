@@ -348,6 +348,29 @@ function createSnapshotStore(ctx, opts) {
     });
     connections.push(connection);
   }
+  // A window can open with no session listed (the store's `start()` is then a
+  // no-op); once a session appears the poller must start on its own. `Changed`
+  // also catches a routed-session change that did not fire `RoutedChanged`.
+  if (sessions && sessions.Changed && typeof sessions.Changed.Connect === 'function') {
+    const connection = sessions.Changed.Connect(() => {
+      if (disposed) return;
+      if (!hasSessions()) {
+        stop();
+        return;
+      }
+      if (timer === undefined) {
+        adopt(sourceFor(ctx));
+        start();
+        return;
+      }
+      const source = sourceFor(ctx);
+      if (source.key !== shown) {
+        adopt(source);
+        void load();
+      }
+    });
+    connections.push(connection);
+  }
 
   // Disposal: the host fires `ctx.Disposing` and aborts `task.signal` on hot
   // reload / teardown / window close. Hook whichever the host provides so the

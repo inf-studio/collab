@@ -1,0 +1,1499 @@
+/**
+ * P3 tests for the Psychoscript GUI: locale catalogs + i18n keys, all six
+ * contribution entry points, the read-only board tree (workspace/session
+ * groups, archived fold, orphans, contract block, decision inbox, detail items,
+ * status lines, narrow/wide layouts), row interactions, and the stable-row
+ * key/version semantics (`ui.each` + `view.Memo`).
+ *
+ * Run directly (`node test/gui-psycho-panel.mjs`) or via `pnpm test`.
+ * No real host, no DOM: `test/gui-psycho-harness.mjs` supplies the vm loader,
+ * fake UI node constructors, keyed memo view and service doubles.
+ */
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  ROOT,
+  createFakeCtx,
+  createFakeI18n,
+  createFakeStore,
+  createFakeUi,
+  createFakeView,
+  createLoader,
+  emptySnapshot,
+  fakeSession,
+  flush,
+  okResponse
+} from './gui-psycho-harness.mjs';
+
+const checks = [];
+const expect = (title, ok, detail = '') => {
+  checks.push({ title, ok: Boolean(ok) });
+  console.log(`  ${ok ? '✓' : '✗'} ${title}${detail ? ` — ${detail}` : ''}`);
+};
+const json = value => JSON.stringify(value);
+const clone = value => JSON.parse(JSON.stringify(value));
+const NOW = 1_760_000_000_000;
+
+/* ------------------------------------------------------------- shared loader */
+
+const fakeUi = createFakeUi();
+const pluginModule = { defineWindow: setup => ({ setup }) };
+const loader = createLoader({
+  modules: {
+    '@opencode/plugin': pluginModule,
+    '@opencode/ui': fakeUi.ui
+  }
+});
+const panelModule = loader.fromRoot('gui/lib/panel.js');
+const entriesModule = loader.fromRoot('gui/lib/entries.js');
+const formatModule = loader.fromRoot('gui/lib/format.js');
+const interactModule = loader.fromRoot('gui/lib/interact.js');
+
+/* ------------------------------------------------------------------ fixture */
+
+function baseSnapshot() {
+  const contract = {
+    mission: {
+      oneLine: '排钟 B4 接线',
+      state: 'active',
+      confirmed: true,
+      inScope: ['排钟'],
+      outOfScope: ['ws集群'],
+      handoffTo: { ws集群: 'ses_remote_long_id' }
+    },
+    progress: { lit: 2, total: 5, next: 'M3 复核' },
+    todos: { open: 3, blocked: 1, suspended: 0, drifted: 0 },
+    drift: { drifted: true, reason: '连续 6 轮无主线动作', since: NOW - 5 * 3_600_000 }
+  };
+  return {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      {
+        sid: 'ses_alpha',
+        title: 'Alpha 主线',
+        agent: 'build',
+        busy: true,
+        workspace: '/data/project/alpha',
+        contract
+      },
+      {
+        sid: 'ses_beta',
+        title: 'Beta 协作',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/alpha'
+      },
+      {
+        sid: 'ses_child',
+        title: '子会话',
+        agent: 'explore',
+        busy: false,
+        workspace: '/data/project/alpha',
+        parent: 'ses_alpha'
+      },
+      {
+        sid: 'ses_arch',
+        title: '归档会话',
+        agent: 'build',
+        busy: true,
+        workspace: '/data/project/alpha',
+        archived: true
+      },
+      {
+        sid: 'ses_gamma',
+        title: 'Gamma',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/beta'
+      },
+      {
+        sid: 'ses_quiet',
+        title: 'Quiet',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/beta'
+      }
+    ],
+    locks: [
+      {
+        resource: 'named:build',
+        kind: 'named',
+        mode: 'exclusive',
+        holders: ['ses_alpha'],
+        waiters: 1,
+        waiting: ['ses_beta'],
+        expiresInMs: 120000,
+        waiterAgeMs: [3000],
+        staleWaiters: [],
+        stale: false,
+        reason: '排钟 build'
+      },
+      {
+        resource: 'named:deploy',
+        kind: 'named',
+        mode: 'exclusive',
+        holders: ['ses_gamma'],
+        waiters: 2,
+        waiting: ['ses_alpha', 'ses_beta'],
+        expiresInMs: 60000
+      },
+      {
+        resource: 'file:src/core/board.ts',
+        kind: 'file',
+        mode: 'shared',
+        holders: ['ses_gamma'],
+        waiters: 0,
+        waiting: [],
+        expiresInMs: 60000
+      },
+      {
+        resource: 'file:orphan.txt',
+        kind: 'file',
+        mode: 'exclusive',
+        holders: ['ses_unknown'],
+        waiters: 0,
+        waiting: [],
+        expiresInMs: 1000
+      }
+    ],
+    handoffs: [
+      {
+        bid: 'b_1',
+        state: 'open',
+        ageMs: 1000,
+        from: 'ses_alpha',
+        claimBy: 'ses_beta',
+        workspace: '/data/project/alpha',
+        title: '交接一',
+        priority: 'urgent'
+      },
+      {
+        bid: 'b_2',
+        state: 'claimed',
+        ageMs: 2000,
+        from: 'ses_alpha',
+        claimBy: 'ses_child',
+        workspace: '/data/project/alpha',
+        title: 'spawn 子会话',
+        kind: 'spawn',
+        spawned: 'ses_child'
+      },
+      {
+        bid: 'b_3',
+        state: 'open',
+        ageMs: 3000,
+        from: 'ses_gamma',
+        workspace: '/data/project/beta',
+        title: '跨仓交接'
+      },
+      {
+        bid: 'b_orphan',
+        state: 'open',
+        ageMs: 4000,
+        from: 'ses_unknown',
+        workspace: '/data/project/alpha',
+        title: '孤儿交接'
+      }
+    ],
+    queue: [
+      {
+        queueId: 'q_1',
+        target: 'ses_protected',
+        ageMs: 4000,
+        summary: '等 protected 会话',
+        seen: false,
+        bid: 'b_1',
+        priority: 'urgent'
+      }
+    ],
+    decisions: {
+      total: 2,
+      conflicts: 1,
+      oldestAgeMs: 15_120_000,
+      items: [
+        {
+          key: 't_abc',
+          id: 'D1',
+          question: '要不要迁移 GUI？',
+          owner: 'ses_alpha',
+          at: NOW - 15_120_000,
+          ageMs: 15_120_000,
+          origin: 'manual'
+        },
+        {
+          key: 'b_1',
+          id: 'D2',
+          question: '冲突待裁决',
+          owner: 'human',
+          at: NOW - 3_600_000,
+          ageMs: 3_600_000,
+          origin: 'conflict',
+          ttlLeftMs: 72_000_000
+        }
+      ]
+    }
+  };
+}
+
+/* --------------------------------------------------------------- tree helpers */
+
+function walk(node, visit) {
+  if (!node || typeof node !== 'object') return;
+  visit(node);
+  if (Array.isArray(node.children)) for (const child of node.children) walk(child, visit);
+}
+function findNode(root, predicate) {
+  let hit;
+  walk(root, node => {
+    if (!hit && predicate(node)) hit = node;
+  });
+  return hit;
+}
+function findAll(root, predicate) {
+  const out = [];
+  walk(root, node => {
+    if (predicate(node)) out.push(node);
+  });
+  return out;
+}
+function collectText(root) {
+  const parts = [];
+  walk(root, node => {
+    if (node.type === 'text') parts.push(String(node.content ?? ''));
+    else if (
+      (node.type === 'badge' || node.type === 'button' || node.type === 'pill') &&
+      typeof node.props?.text === 'string'
+    ) {
+      parts.push(node.props.text);
+    }
+  });
+  return parts.join('\n');
+}
+function press(node) {
+  if (!node) throw new Error('press: node not found');
+  const handler = node.props?.onPress;
+  if (typeof handler !== 'function') throw new Error(`press: node ${node.props?.key ?? node.type} has no onPress`);
+  return handler({ kind: 'press', key: node.props?.key });
+}
+
+/* ------------------------------------------------------------------ sections */
+
+console.log('\n1. locale catalogs + i18n');
+{
+  const en = JSON.parse(readFileSync(resolve(ROOT, 'gui/locales/en.json'), 'utf8'));
+  const zh = JSON.parse(readFileSync(resolve(ROOT, 'gui/locales/zh.json'), 'utf8'));
+  const flat = catalog =>
+    catalog && typeof catalog === 'object' && !Array.isArray(catalog) &&
+    Object.values(catalog).every(value => typeof value === 'string' && value.length > 0);
+  expect('en.json is a valid flat string catalog', flat(en));
+  expect('zh.json is a valid flat string catalog', flat(zh));
+  const enKeys = Object.keys(en).sort();
+  const zhKeys = Object.keys(zh).sort();
+  expect(
+    'en and zh catalogs carry the identical key set',
+    json(enKeys) === json(zhKeys),
+    `${enKeys.length} keys (en=${Object.keys(en).length}, zh=${Object.keys(zh).length})`
+  );
+  const critical = [
+    'panel.title',
+    'panel.description',
+    'panel.open',
+    'panel.archived',
+    'panel.selectedGone',
+    'panel.workspaceGone',
+    'panel.contract.mission',
+    'decision.head',
+    'decision.noSession',
+    'pill.held.one',
+    'pill.held.other',
+    'command.open',
+    'command.description',
+    'header.counts',
+    'header.unreachable',
+    'row.jumpFailed',
+    'titlebar.title',
+    'probe.title',
+    'probe.description',
+    'graph.title',
+    'action.escalate'
+  ];
+  const missingCritical = critical.filter(key => !(key in en) || !(key in zh));
+  expect('catalogs include every legacy key family (panel/decision/pill/command/header/row/titlebar/probe/graph/action)', missingCritical.length === 0, missingCritical.join(', ') || `${critical.length} keys`);
+
+  // Collect every key the GUI source references: literal `t('…')` / `T('…')`
+  // calls plus every catalog-shaped string literal (map values such as the
+  // contract labels). Plural base keys are satisfied by `<key>.one`/`.other`.
+  const files = [];
+  const walkDir = dir => {
+    for (const name of readdirSync(dir)) {
+      const full = resolve(dir, name);
+      if (statSync(full).isDirectory()) walkDir(full);
+      else if (full.endsWith('.js')) files.push(full);
+    }
+  };
+  walkDir(resolve(ROOT, 'gui'));
+  const used = new Set();
+  for (const file of files) {
+    if (file.endsWith('gui/lib/core.js')) continue;
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/\bt\(\s*['"]([A-Za-z0-9_.-]+)['"]/g)) used.add(match[1]);
+    for (const match of source.matchAll(
+      /['"]((?:panel|decision|pill|command|header|row|titlebar|probe|graph|action)\.[A-Za-z0-9_.]+)['"]/g
+    )) {
+      used.add(match[1]);
+    }
+  }
+  const missingKeys = [...used].filter(
+    key =>
+      !(
+        (key in en && key in zh) ||
+        (`${key}.one` in en && `${key}.other` in en && `${key}.one` in zh && `${key}.other` in zh)
+      )
+  );
+  expect(
+    'every key referenced by gui/**/*.js exists in en and zh (incl. plural bases)',
+    used.size > 50 && missingKeys.length === 0,
+    missingKeys.join(', ') || `${used.size} referenced keys`
+  );
+
+  const i18n = createFakeI18n('en');
+  expect('en placeholders interpolate', i18n.t('header.counts', { held: 1, waiting: 2, protected: 3, host: 4 }) === '1 held · 2 waiting · 3 for protected · 4 host queue');
+  expect(
+    'en plural picks .one/.other by count',
+    i18n.t('pill.held', { count: 1 }) === '1 lease' && i18n.t('pill.held', { count: 3 }) === '3 leases'
+  );
+  i18n.setLocale('zh');
+  expect(
+    'zh catalog switches copy and plural forms',
+    i18n.t('panel.title') === '协作' && i18n.t('pill.held', { count: 3 }) === '锁 3'
+  );
+}
+
+/* ------------------------------------------------------- 2. entries + init */
+
+console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar / slot / composer pill)');
+{
+  const snapshot = baseSnapshot();
+  /** @type {Record<string, 'closed' | 'listed' | 'selected' | 'visible'>} */
+  const layoutStates = {};
+  const calls = { openPanel: [], tabOpen: [], copy: [], toasts: [], panelState: [] };
+  const i18n = createFakeI18n('en');
+  const services = {
+    I18n: i18n.service,
+    Layout: {
+      OpenPanel: (panelId, options) => calls.openPanel.push({ panelId, options }),
+      PanelState: (panelId, sessionId) => {
+        calls.panelState.push({ panelId, sessionId });
+        return layoutStates[sessionId] ?? 'closed';
+      }
+    },
+    Toast: {
+      Show: spec => calls.toasts.push(spec),
+      Info: (title, description) => calls.toasts.push({ title, description, variant: 'default' }),
+      Success: (title, description) => calls.toasts.push({ title, description, variant: 'success' }),
+      Error: (title, description) => calls.toasts.push({ title, description, variant: 'error' })
+    },
+    Tabs: { Open: spec => { calls.tabOpen.push(spec); return 'tab_1'; } },
+    System: { CopyText: text => calls.copy.push(text) },
+    App: { Version: '2.6.4', Platform: 'linux' },
+    Dialog: {
+      ConfirmAsync: async () => false,
+      PromptAsync: async () => null
+    }
+  };
+  const session = fakeSession('ses_alpha', { serverId: 'srv-a', directory: '/data/project/alpha' });
+  const host = createFakeCtx({
+    session,
+    list: [session],
+    services,
+    rpc: async () => okResponse(snapshot)
+  });
+  loader.fromRoot('gui/init.js').setup(host.ctx);
+  await flush();
+  const reg = kind => host.registrations.find(item => item.kind === kind)?.spec;
+  const kinds = host.registrations.map(item => item.kind).sort();
+  expect(
+    'setup registers all six contribution kinds once',
+    json(kinds) === json(['command', 'composer-pill', 'menu-item', 'panel', 'slot', 'titlebar-item']),
+    json(kinds)
+  );
+  expect(
+    'setup starts the single window store (one snapshot RPC, routed session named)',
+    host.rpcCalls.length === 1 && host.rpcCalls[0].method === 'snapshot' && host.rpcCalls[0].input.session === 'ses_alpha',
+    json(host.rpcCalls)
+  );
+
+  {
+    const panel = reg('panel');
+    expect(
+      'panel: id=main, i18n title/description, lock icon, fallback, mobile menu view',
+      panel.id === 'main' &&
+        panel.title === 'Collab' &&
+        panel.description === 'Cross-session collaboration board' &&
+        panel.icon === 'lock' &&
+        panel.fallback === true &&
+        panel.mobile?.kind === 'menu' &&
+        panel.mobile?.title === 'Collab' &&
+        panel.mobile?.icon === 'lock',
+      json({ id: panel.id, title: panel.title, mobile: panel.mobile })
+    );
+    const tabs = panel.list('ses_alpha', []);
+    expect(
+      'panel.list auto-opens one main tab when autoOpen is default',
+      Array.isArray(tabs) && tabs.length === 1 && tabs[0].instance === 'main' && tabs[0].title === 'Collab' && tabs[0].icon === 'lock',
+      json(tabs)
+    );
+    expect(
+      'panel.list returns [] with autoOpen:false until the tab is open',
+      (() => {
+        const optOut = createFakeCtx({ session, list: [session], services, options: { autoOpen: false }, rpc: async () => okResponse(snapshot) });
+        loader.fromRoot('gui/init.js').setup(optOut.ctx);
+        const optPanel = optOut.registrations.find(item => item.kind === 'panel').spec;
+        const closed = optPanel.list('ses_alpha', []);
+        const opened = optPanel.list('ses_alpha', ['main']);
+        optOut.dispose();
+        return closed.length === 0 && opened.length === 1;
+      })()
+    );
+  }
+
+  {
+    const command = reg('command');
+    expect(
+      'command: id=open, mod+shift+l, /collab, navigation, group, description',
+      command.id === 'open' &&
+        command.bind === 'mod+shift+l' &&
+        command.slash?.name === 'collab' &&
+        command.section === 'navigation' &&
+        command.group === 'Collab' &&
+        command.title === 'Open collab panel' &&
+        command.description === 'Read-only: leases, open hand-offs, and the owner queue',
+      json({ id: command.id, bind: command.bind, slash: command.slash, title: command.title })
+    );
+    expect('command.enabled follows the routed session (true now)', command.enabled() === true);
+    calls.openPanel.length = 0;
+    command.run();
+    expect(
+      'command.run opens the main panel for the routed session',
+      calls.openPanel.length === 1 && calls.openPanel[0].panelId === 'main' && calls.openPanel[0].options === undefined,
+      json(calls.openPanel)
+    );
+  }
+
+  {
+    const menu = reg('menu-item');
+    expect(
+      'menu item: session.panel, id=open, title/icon from i18n',
+      menu.menu === 'session.panel' && menu.id === 'open' && menu.title === 'Open collab panel' && menu.icon === 'lock',
+      json({ menu: menu.menu, id: menu.id, title: menu.title })
+    );
+    layoutStates.ses_a = 'selected';
+    layoutStates.ses_b = 'visible';
+    layoutStates.ses_c = 'listed';
+    layoutStates.ses_d = 'closed';
+    expect(
+      'menu.opened treats PanelState selected/visible as open, listed/closed as not',
+      menu.opened('ses_a') === true && menu.opened('ses_b') === true && menu.opened('ses_c') === false && menu.opened('ses_d') === false
+    );
+    calls.openPanel.length = 0;
+    menu.run('ses_beta');
+    expect(
+      'menu.run(sid) opens the panel for that session',
+      calls.openPanel.length === 1 &&
+        calls.openPanel[0].panelId === 'main' &&
+        json(calls.openPanel[0].options) === json({ sessionId: 'ses_beta' }),
+      json(calls.openPanel)
+    );
+    calls.openPanel.length = 0;
+    menu.run(undefined);
+    expect(
+      'menu.run(undefined) falls back to the routed session',
+      calls.openPanel.length === 1 && calls.openPanel[0].options === undefined,
+      json(calls.openPanel)
+    );
+  }
+
+  {
+    const titlebar = reg('titlebar-item');
+    expect('titlebar: id=status, icon lock', titlebar.id === 'status' && titlebar.icon === undefined);
+    const view = titlebar.show();
+    const expectedCount = snapshot.locks.length + snapshot.handoffs.length + snapshot.queue.length;
+    expect(
+      'titlebar.show after a snapshot reads `collab N` with locks+handoffs+queue',
+      view.label === `collab ${expectedCount}` && view.title === 'Collab status — open the panel' && view.icon === 'lock',
+      json(view)
+    );
+    calls.openPanel.length = 0;
+    titlebar.run();
+    expect('titlebar.run opens the panel when a session is routed', calls.openPanel.length === 1 && calls.openPanel[0].panelId === 'main');
+  }
+
+  {
+    const slot = reg('slot');
+    expect(
+      'session.header slot: id=header, at=session.header, order=20, render fn',
+      slot.id === 'header' && slot.at === 'session.header' && slot.order === 20 && typeof slot.render === 'function',
+      json({ id: slot.id, at: slot.at, order: slot.order })
+    );
+    const view = createFakeView();
+    const node = slot.render(view, { sessionId: 'ses_alpha', directory: '/data/project/alpha' });
+    const text = node?.props?.text ?? '';
+    expect(
+      'header counts: four numbers (held/waiting/for protected/host queue)',
+      text === '4 held · 3 waiting · 1 for protected · 0 host queue',
+      text
+    );
+    calls.openPanel.length = 0;
+    press(node);
+    expect(
+      'header counts click opens the panel for its session',
+      calls.openPanel.length === 1 &&
+        calls.openPanel[0].panelId === 'main' &&
+        json(calls.openPanel[0].options) === json({ sessionId: 'ses_alpha' }),
+      json(calls.openPanel)
+    );
+    i18n.setLocale('zh');
+    const zhNode = slot.render(createFakeView(), { sessionId: 'ses_alpha' });
+    expect(
+      'header counts switch to zh copy through I18n',
+      zhNode?.props?.text === '持有 4 · 排队 3 · 待受保护 1 · 宿主排队 0',
+      zhNode?.props?.text
+    );
+    i18n.setLocale('en');
+  }
+
+  {
+    const pill = reg('composer-pill');
+    expect('composer pill: id=collab, order=20', pill.id === 'collab' && pill.order === 20);
+    const alpha = pill.show({ sessionId: 'ses_alpha', directory: '/data/project/alpha' });
+    expect(
+      'composer pill: held + waiting label/rows/tone for alpha (position 1)',
+      alpha &&
+        alpha.icon === 'lock' &&
+        alpha.tone === 'warning' &&
+        alpha.label === '1 lease · 1 waiting' &&
+        alpha.title === 'Collaboration leases' &&
+        alpha.rows?.length === 2 &&
+        alpha.rows[0].id === 'held:named:build' &&
+        alpha.rows[0].tone === 'success' &&
+        alpha.rows[0].detail === 'left 2m' &&
+        alpha.rows[1].id === 'waiting:named:deploy' &&
+        alpha.rows[1].tone === 'warning' &&
+        alpha.rows[1].detail === 'queue #1',
+      json(alpha)
+    );
+    const beta = pill.show({ sessionId: 'ses_beta', directory: '/data/project/alpha' });
+    expect(
+      'composer pill: beta waits on two leases (#1 build, #2 deploy) → warning tone, both rows',
+      beta &&
+        beta.tone === 'warning' &&
+        beta.label === '2 waiting' &&
+        beta.rows?.length === 2 &&
+        beta.rows[0].id === 'waiting:named:build' &&
+        beta.rows[0].detail === 'queue #1' &&
+        beta.rows[1].id === 'waiting:named:deploy' &&
+        beta.rows[1].detail === 'queue #2' &&
+        beta.rows[1].tone === 'danger',
+      json(beta)
+    );
+    const gamma = pill.show({ sessionId: 'ses_gamma', directory: '/data/project/beta' });
+    expect(
+      'composer pill: gamma holds two leases → success tone',
+      gamma && gamma.tone === 'success' && gamma.label === '2 leases' && gamma.rows?.length === 2,
+      json(gamma)
+    );
+    const quiet = pill.show({ sessionId: 'ses_quiet', directory: '/data/project/beta' });
+    expect('composer pill hides when the session holds/waits on nothing', quiet === undefined, json(quiet));
+  }
+
+  // No-session host: command/titlebar/menu probe toast + enabled false; header
+  // slot renders nothing before data; titlebar reads `collab` until data lands.
+  {
+    calls.toasts.length = 0;
+    calls.openPanel.length = 0;
+    const emptyHost = createFakeCtx({
+      session: null,
+      list: [],
+      services,
+      rpc: async () => okResponse(emptySnapshot())
+    });
+    loader.fromRoot('gui/init.js').setup(emptyHost.ctx);
+    await flush();
+    const command = emptyHost.registrations.find(item => item.kind === 'command').spec;
+    const titlebar = emptyHost.registrations.find(item => item.kind === 'titlebar-item').spec;
+    const slot = emptyHost.registrations.find(item => item.kind === 'slot').spec;
+    expect('no routed session: command.enabled() is false', command.enabled() === false);
+    expect('no session listed: store polls nothing', emptyHost.rpcCalls.length === 0, `${emptyHost.rpcCalls.length} calls`);
+    expect('no snapshot: titlebar reads `collab` (never `collab 0`)', titlebar.show().label === 'collab', json(titlebar.show()));
+    expect('no snapshot and no error: header slot renders null', slot.render(createFakeView(), { sessionId: '' }) === null);
+    command.run();
+    titlebar.run();
+    expect(
+      'command/titlebar with no routed session show the probe toast (both)',
+      calls.toasts.length === 2 &&
+        calls.toasts.every(
+          toast =>
+            toast.title === 'Collab GUI loaded' &&
+            /plugin v0\.11\.0-rc\.1/.test(toast.description) &&
+            /id=collab/.test(toast.description) &&
+            /panel=collab:main/.test(toast.description) &&
+            /app=2\.6\.4\(linux\)/.test(toast.description) &&
+            /server=this computer/.test(toast.description)
+        ) &&
+        calls.openPanel.length === 0,
+      json(calls.toasts[0])
+    );
+    emptyHost.dispose();
+  }
+
+  // Error state in header: `collab: n/a`, still clickable.
+  {
+    const store = createFakeStore({ loading: false, error: 'server busy', data: undefined, at: 0 });
+    const ctx = createFakeCtx({ session, list: [session], services });
+    const node = entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store, t: i18n.t, version: '0.11.0-rc.1', panelId: 'main' });
+    calls.openPanel.length = 0;
+    press(node);
+    expect(
+      'header counts on error read `collab: n/a` and still open the panel',
+      node?.props?.text === 'collab: n/a' && calls.openPanel.length === 1 && calls.openPanel[0].options?.sessionId === 'ses_alpha',
+      json({ text: node?.props?.text, opened: calls.openPanel })
+    );
+    const okStore = createFakeStore({ loading: false, data: undefined, at: 0 });
+    expect(
+      'header counts with neither data nor error render nothing',
+      entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store: okStore, t: i18n.t }) === null
+    );
+  }
+
+  // titlebarView pure: no data → collab; data → collab N.
+  {
+    const store = createFakeStore({ loading: false, data: emptySnapshot({ locks: [{}, {}], handoffs: [{}], queue: [{}] }), at: 1 });
+    expect(
+      'titlebarView counts locks+handoffs+queue',
+      entriesModule.titlebarView(store, i18n.t).label === 'collab 4',
+      entriesModule.titlebarView(store, i18n.t).label
+    );
+  }
+
+  // Sessions appearing later start the poller (Sessions.Changed) without a
+  // second timer.
+  {
+    const lateHost = createFakeCtx({
+      session: null,
+      list: [],
+      services,
+      rpc: async () => okResponse(snapshot)
+    });
+    loader.fromRoot('gui/init.js').setup(lateHost.ctx);
+    await flush();
+    expect('late-session host starts with zero RPC calls', lateHost.rpcCalls.length === 0, `${lateHost.rpcCalls.length} calls`);
+    lateHost.setList([session]);
+    lateHost.setRouted(session);
+    await flush();
+    expect(
+      'a session appearing later starts polling immediately (one request)',
+      lateHost.rpcCalls.length === 1 && lateHost.rpcCalls[0].input.session === 'ses_alpha',
+      json(lateHost.rpcCalls)
+    );
+    lateHost.dispose();
+  }
+
+  host.dispose();
+}
+
+/* --------------------------------------------------------- 3. panel rendering */
+
+console.log('\n3. panel rendering (tree / status / decisions / detail / layouts)');
+
+function makePanelEnv(options = {}) {
+  const snapshot = options.snapshot === undefined ? baseSnapshot() : options.snapshot;
+  const i18n = createFakeI18n(options.locale || 'en');
+  const calls = { toasts: [], tabOpen: [], copy: [], openPanel: [] };
+  let tabResult = options.tabResult === undefined ? () => 'tab_1' : options.tabResult;
+  let copyThrows = options.copyThrows === true;
+  const services = {
+    I18n: i18n.service,
+    Layout: { OpenPanel: (panelId, opts) => calls.openPanel.push({ panelId, options: opts }), PanelState: () => 'closed' },
+    Toast: { Show: spec => calls.toasts.push(spec) },
+    Tabs: {
+      Open: spec => {
+        calls.tabOpen.push(spec);
+        return typeof tabResult === 'function' ? tabResult(spec) : tabResult;
+      }
+    },
+    System: {
+      CopyText: text => {
+        calls.copy.push(text);
+        if (copyThrows) throw new Error('clipboard denied');
+      }
+    },
+    App: { Version: '2.6.4', Platform: 'linux' }
+  };
+  const session = options.session === undefined
+    ? fakeSession('ses_alpha', { serverId: 'srv-a', directory: '/data/project/alpha' })
+    : options.session;
+  const ctxWrap = createFakeCtx({
+    session,
+    list: session ? [session] : [],
+    services,
+    options: options.options || {},
+    rpc: async () => okResponse(emptySnapshot())
+  });
+  /** @type {any} */
+  const storeState = {
+    at: options.at === undefined ? NOW : options.at,
+    loading: false,
+    data: snapshot,
+    error: options.error,
+    sourceKey: options.sourceKey || 'srv-a\nses_alpha',
+    source: options.source === undefined ? { server: 'srv-a', session: 'ses_alpha' } : options.source,
+    ...(options.storePatch || {})
+  };
+  const store = createFakeStore(storeState);
+  const state = panelModule.createPanelState(ctxWrap.ctx, store, { t: i18n.t });
+  return {
+    ctx: ctxWrap.ctx,
+    ctxWrap,
+    i18n,
+    calls,
+    store,
+    state,
+    setTabResult(value) {
+      tabResult = value;
+    },
+    setCopyThrows(value) {
+      copyThrows = value;
+    }
+  };
+}
+
+function renderEnv(env, props = {}, view = createFakeView()) {
+  fakeUi.eachCalls.length = 0;
+  const root = panelModule.renderPanel(view, props, {
+    ctx: env.ctx,
+    store: env.store,
+    state: env.state,
+    t: env.i18n.t
+  });
+  return { root, eachCalls: fakeUi.eachCalls.slice(), view };
+}
+
+const WIDE = { sessionId: 'ses_alpha', placement: 'side', width: 900, height: 720 };
+const NARROW = { sessionId: 'ses_alpha', placement: 'side', width: 600, height: 720 };
+
+{
+  const env = makePanelEnv();
+  const { root, eachCalls } = renderEnv(env, WIDE);
+  const text = collectText(root);
+  const sidebar = eachCalls.find(call => call.keys.some(key => String(key).startsWith('workspace:')));
+  expect(
+    'wide render starts with source badge, split, sidebar and detail-pane',
+    findNode(root, node => node.props?.key === 'source') !== undefined &&
+      findNode(root, node => node.props?.key === 'split') !== undefined &&
+      findNode(root, node => node.props?.key === 'sidebar') !== undefined &&
+      findNode(root, node => node.props?.key === 'detail-pane') !== undefined,
+    json(sidebar?.keys)
+  );
+  expect(
+    'sidebar keys: workspace headers, active sessions, archived fold, orphan headings/rows',
+    sidebar &&
+      ['workspace:/data/project/alpha', 'session:ses_alpha', 'session:ses_beta', 'session:ses_child', 'archived-toggle:/data/project/alpha', 'workspace:/data/project/beta', 'session:ses_gamma', 'session:ses_quiet', 'orphan:locks-head', 'orphan-lock:file:orphan.txt', 'orphan:handoffs-head', 'orphan-handoff:b_orphan'].every(key => sidebar.keys.includes(key)) &&
+      !sidebar.keys.includes('session:ses_arch'),
+    json(sidebar?.keys)
+  );
+  expect(
+    'workspace labels and counts: alpha (3 sessions · 1 lease · 3 hand-offs · 1 archived), beta',
+    /\/data\/project\/alpha/.test(text) === false &&
+      text.includes('alpha') &&
+      text.includes('3 sessions · 1 leases · 3 hand-offs · 1 archived') &&
+      text.includes('beta') &&
+      text.includes('2 sessions · 2 leases · 1 hand-offs · 0 archived'),
+    sidebar?.keys.join(', ')
+  );
+  const rowTerms = ['Alpha 主线', 'Beta 协作', '子会话', 'explore', '🔒1', '⏳1', '‹2›', '⇢1', '◇', 'ses_alpha', 'this session'];
+  expect(
+    'session rows carry title, agent, badges, short sid and contract badge',
+    rowTerms.every(term => text.includes(term)),
+    JSON.stringify(rowTerms.filter(term => !text.includes(term)))
+  );
+  expect(
+    'archived fold is collapsed by default: toggle reads `▸ Archived 1`, archived row absent',
+    text.includes('▸ Archived 1') && !text.includes('归档会话')
+  );
+  expect(
+    'orphan rows are rendered (lock + handoff) and never silently dropped',
+    text.includes('Leases (1) · unclaimed') &&
+      text.includes('Open hand-offs (1) · unclaimed') &&
+      text.includes('file:orphan.txt') &&
+      text.includes('b_orphan') &&
+      text.includes('孤儿交接')
+  );
+  expect(
+    'no session selected: detail pane shows `panel.pick` (no contract/items)',
+    text.includes('Select a session to see its details.') && !text.includes('Contract'),
+    'pick'
+  );
+  expect(
+    'status footer: updated time + read-only note',
+    text.includes(`updated ${formatModule.fmtClock(NOW)}`) &&
+      text.includes('read-only views · actions ask first'),
+    formatModule.fmtClock(NOW)
+  );
+}
+
+{
+  const env = makePanelEnv();
+  const row = findNode(renderEnv(env, WIDE).root, node => node.props?.key === 'session-row:ses_alpha');
+  expect('session row exists and is not selected', row && row.props.selected === false);
+  press(row);
+  expect('pressing a session row selects it (toggle)', env.state.selected === 'ses_alpha');
+  const { root } = renderEnv(env, WIDE);
+  const text = collectText(root);
+  const selectedRow = findNode(root, node => node.props?.key === 'session-row:ses_alpha');
+  expect('re-render marks the row selected', selectedRow?.props.selected === true);
+  expect(
+    'detail header: full title, full sid, agent, current badge',
+    text.includes('Alpha 主线') && text.includes('ses_alpha') && text.includes('build') && text.includes('this session')
+  );
+  const contractTerms = ['Contract', 'Mainline', 'Scope', 'Progress', 'Todos', 'Drift', '排钟 B4 接线（已确认）', '做 排钟 · 不做 ws集群 · ws集群→ses_remo…g_id', '2/5 · 下一里程碑 M3 复核', '3 open · 1 blocked · 0 suspended · 0 drifted', '连续 6 轮无主线动作'];
+  expect(
+    'detail contract block: heading + fixed row labels + values',
+    contractTerms.every(term => text.includes(term)),
+    JSON.stringify(contractTerms.filter(term => !text.includes(term)))
+  );
+  expect(
+    'detail items: leases (2) → hand-offs (2) → owner queue (1) → spawned (1) with rows',
+    text.includes('Leases (2)') &&
+      text.includes('Open hand-offs (2)') &&
+      text.includes('Owner queue (1)') &&
+      text.includes('Spawned (1)') &&
+      text.includes('named:build') &&
+      text.includes('named:deploy') &&
+      text.includes('2 waiting') &&
+      text.includes('mine') &&
+      text.includes('b_1') &&
+      text.includes('urgent') &&
+      text.includes('q_1') &&
+      text.includes('pending') &&
+      text.includes('4s') &&
+      text.includes('↳') &&
+      text.includes('claimed'),
+    'detail items'
+  );
+  expect(
+    'detail order is header → contract → items (no graph/actions in P3)',
+    (() => {
+      const detail = findNode(root, node => node.props?.key === 'detail');
+      const childKeys = detail?.children?.map(child => child?.props?.key) ?? [];
+      return (
+        childKeys[0] === 'detail-header' &&
+        childKeys[1] === 'slot-contract' &&
+        childKeys[2] === 'detail-items'
+      );
+    })(),
+    'detail child order'
+  );
+
+  // Workspace selection (click toggles; clears session selection).
+  const wsBox = findNode(root, node => node.props?.key === 'workspace-name');
+  press(wsBox);
+  expect(
+    'pressing a workspace header selects it and clears the session selection',
+    env.state.selectedWorkspace !== null && env.state.selected === null,
+    json({ ws: env.state.selectedWorkspace, sid: env.state.selected })
+  );
+  const wsRoot = renderEnv(env, WIDE).root;
+  const selectedWs = findNode(wsRoot, node => node.props?.key === 'workspace-name' && node.props?.selected === true);
+  expect('workspace selection paints the selected workspace', selectedWs !== undefined);
+  press(selectedWs);
+  expect('pressing the selected workspace again clears it', env.state.selectedWorkspace === null);
+
+  // Archived fold toggles and shows the archived row (busy forced false).
+  const toggle = findNode(renderEnv(env, WIDE).root, node => node.props?.key === 'arch-toggle-row:/data/project/alpha');
+  press(toggle);
+  expect('archived toggle expands the fold', env.state.isExpanded('archived:/data/project/alpha') === true);
+  const expanded = renderEnv(env, WIDE);
+  const expandedText = collectText(expanded.root);
+  expect(
+    'expanded fold shows `▾ Archived 1` and the archived session row',
+    expandedText.includes('▾ Archived 1') && expandedText.includes('归档会话')
+  );
+  const sidebarCall = expanded.eachCalls.find(call => call.keys.includes('archived-toggle:/data/project/alpha'));
+  expect(
+    'expanded sidebar keys include session:ses_arch',
+    sidebarCall?.keys.includes('session:ses_arch') === true,
+    json(sidebarCall?.keys)
+  );
+  const archRow = findNode(expanded.root, node => node.props?.key === 'session-row:ses_arch');
+  const archDot = findNode(archRow, node => node.props?.key === 'session-dot');
+  expect(
+    'archived row renders [archived] and is never painted busy',
+    collectText(archRow).includes('[archived]') && archDot?.props?.fill === 'text-weaker' && archDot?.props?.opacity === 0.35
+  );
+}
+
+{
+  // Orphan queue rows: the owner-queue belongs to the routed session; when the
+  // panel renders for a session not listed in the snapshot, the queue row must
+  // still surface under the orphan section (never dropped, stable key).
+  const orphanQueueEnv = makePanelEnv();
+  const rendered = renderEnv(orphanQueueEnv, { ...WIDE, sessionId: 'ses_nobody' });
+  const sidebar = rendered.eachCalls.find(call => call.keys.some(key => String(key).startsWith('workspace:')));
+  const text = collectText(rendered.root);
+  expect(
+    'orphan owner-queue rows render under `Owner queue (N) · unclaimed` with a stable key',
+    sidebar?.keys.includes('orphan:queue-head') === true &&
+      sidebar?.keys.includes('orphan-queue:q_1') === true &&
+      text.includes('Owner queue (1) · unclaimed') &&
+      text.includes('q_1') &&
+      text.includes('等 protected 会话'),
+    json(sidebar?.keys.filter(key => String(key).startsWith('orphan')))
+  );
+}
+
+{
+  // Detail for sessions without contract / without items.
+  const env = makePanelEnv();
+  env.state.select('ses_beta');
+  const betaText = collectText(renderEnv(env, WIDE).root);
+  expect(
+    'contract-less session renders no contract block',
+    !betaText.includes('Contract') && !betaText.includes('Mainline') && betaText.includes('Beta 协作')
+  );
+  env.state.select('ses_quiet');
+  const quietDetail = findNode(renderEnv(env, WIDE).root, node => node.props?.key === 'detail');
+  const quietText = collectText(quietDetail);
+  expect(
+    'session with no relations shows `panel.detailEmpty`',
+    quietText.includes('No leases, hand-offs or queue items for this session.') && !quietText.includes('Leases (')
+  );
+}
+
+{
+  // Loading / empty / error / index / source.
+  const loadingEnv = makePanelEnv({ snapshot: undefined, storePatch: { loading: true, data: undefined } });
+  const loadingText = collectText(renderEnv(loadingEnv, WIDE).root);
+  expect('loading state shows `panel.loading` and no footer', loadingText.includes('Loading…') && !loadingText.includes('updated '));
+
+  const emptyEnv = makePanelEnv({ snapshot: undefined, storePatch: { loading: false, data: undefined, error: undefined } });
+  const emptyText = collectText(renderEnv(emptyEnv, WIDE).root);
+  expect('loaded with no data shows `panel.empty`', emptyText.includes('No collaboration activity.'));
+
+  const errorEnv = makePanelEnv({ snapshot: undefined, storePatch: { loading: false, data: undefined, error: 'connect ECONNREFUSED' } });
+  const errorText = collectText(renderEnv(errorEnv, WIDE).root);
+  expect(
+    'unreachable server shows the error banner (title + detail) and no empty fallback',
+    errorText.includes('server unreachable') && errorText.includes('connect ECONNREFUSED') && !errorText.includes('No collaboration activity.')
+  );
+
+  const staleEnv = makePanelEnv({ error: 'server busy (HTTP 503)' });
+  const staleText = collectText(renderEnv(staleEnv, WIDE).root);
+  expect(
+    'a failed poll keeps the last snapshot rows and adds the banner',
+    staleText.includes('server unreachable') &&
+      staleText.includes('server busy (HTTP 503)') &&
+      staleText.includes('Alpha 主线')
+  );
+
+  const snap = baseSnapshot();
+  snap.index = { available: false, reason: 'locked' };
+  const indexEnv = makePanelEnv({ snapshot: snap });
+  const indexText = collectText(renderEnv(indexEnv, WIDE).root);
+  expect(
+    'index unavailable marker shows the reason while rows stay visible',
+    indexText.includes('[index unavailable] locked') && indexText.includes('Alpha 主线')
+  );
+
+  const remoteText = collectText(renderEnv(makePanelEnv({ source: { server: 'srv-remote', session: 'ses_alpha' } }), WIDE).root);
+  const localText = collectText(renderEnv(makePanelEnv({ source: { server: 'local', session: 'ses_alpha' } }), WIDE).root);
+  const sourceNode = findNode(renderEnv(makePanelEnv({ source: { server: 'srv-remote', session: 'ses_alpha' } }), WIDE).root, node => node.props?.key === 'source');
+  expect(
+    'source badge names a remote server, hides the local one, and carries the source tooltip',
+    remoteText.includes('@srv-remote') && !localText.includes('@local') && sourceNode?.props?.help === 'Rows come from this server',
+    sourceNode?.props?.help
+  );
+
+  const zhEnv = makePanelEnv({ locale: 'zh' });
+  zhEnv.state.select('ses_alpha');
+  const zhText = collectText(renderEnv(zhEnv, WIDE).root);
+  expect(
+    'zh catalog renders zh workspace counts, archived fold, contract labels and footer',
+    zhText.includes('已归档 1') &&
+      zhText.includes('会话契约') &&
+      zhText.includes('主线') &&
+      zhText.includes('边界') &&
+      zhText.includes('视图只读 · 动作需确认') &&
+      zhText.includes('Decisions waiting: 2') === false &&
+      zhText.includes('待决策 2（⚠1）'),
+    'zh copy'
+  );
+}
+
+{
+  // Decision inbox: collapsed head → expanded rows → clickable jump only.
+  const env = makePanelEnv();
+  const first = renderEnv(env, WIDE);
+  const head = findNode(first.root, node => node.props?.key === 'decisions-head');
+  const collapsedText = collectText(first.root);
+  expect(
+    'decision inbox: collapsed head `▸ Decisions waiting: 2 (⚠1)`, rows hidden',
+    head !== undefined &&
+      collapsedText.includes('▸ Decisions waiting: 2 (⚠1)') &&
+      !first.eachCalls.some(call => call.keys.some(key => String(key).startsWith('decision:'))),
+    'head'
+  );
+  press(head);
+  expect('pressing the decision head expands the inbox', env.state.decisionOpen === true);
+  const second = renderEnv(env, WIDE);
+  const expandedText = collectText(second.root);
+  const decisionCall = second.eachCalls.find(call => call.keys.some(key => String(key).startsWith('decision:')));
+  const row1 = findNode(second.root, node => node.props?.key === 'decision-row:t_abc:D1');
+  const row2 = findNode(second.root, node => node.props?.key === 'decision-row:b_1:D2');
+  expect(
+    'expanded inbox renders core.decisionRowText rows keyed by key+id, plus readonly foot',
+    expandedText.includes('▾ Decisions waiting: 2 (⚠1)') &&
+      json(decisionCall?.keys) === json(['decision:t_abc:D1', 'decision:b_1:D2']) &&
+      expandedText.includes('read-only · answer in that session'),
+    json(decisionCall?.keys)
+  );
+  expect(
+    'session-owned decision is clickable, human-owned is not (jumpHint / noSession help)',
+    typeof row1?.props?.onPress === 'function' &&
+      row1?.props?.help === 'ses_alpha · open this session' &&
+      row2?.props?.onPress === undefined &&
+      row2?.props?.help === 'No session to open for this decision',
+    json({ row1: row1?.props?.help, row2: row2?.props?.help })
+  );
+  const rpcBefore = env.ctxWrap.rpcCalls.length;
+  press(row1);
+  expect(
+    'clicking a decision row only jumps to its owner session (zero write RPC)',
+    env.calls.tabOpen.length === 1 &&
+      json(env.calls.tabOpen[0]) === json({ server: 'srv-a', sessionId: 'ses_alpha', focus: true }) &&
+      env.ctxWrap.rpcCalls.length === rpcBefore,
+    json(env.calls.tabOpen[0])
+  );
+  env.calls.toasts.length = 0;
+  env.setTabResult(() => null);
+  press(row1);
+  expect(
+    'a failed decision jump shows the error toast',
+    env.calls.toasts.length === 1 &&
+      env.calls.toasts[0].title === 'Could not open the session' &&
+      env.calls.toasts[0].description === 'ses_alpha' &&
+      env.calls.toasts[0].variant === 'error',
+    json(env.calls.toasts[0])
+  );
+
+  const truncatedSnap = baseSnapshot();
+  truncatedSnap.decisions.truncated = true;
+  truncatedSnap.decisions.keys = 5;
+  truncatedSnap.decisions.scannedKeys = 3;
+  const truncEnv = makePanelEnv({ snapshot: truncatedSnap });
+  const truncHead = collectText(renderEnv(truncEnv, WIDE).root);
+  expect(
+    'truncated decision scan appends `(scanned 3/5 keys)`',
+    truncHead.includes('Decisions waiting: 2 (⚠1) (scanned 3/5 keys)')
+  );
+}
+
+/* ------------------------------------------------- 4. row interactions + gone */
+
+console.log('\n4. row interactions (jump / copy / narrow / selection persistence / gone)');
+{
+  const env = makePanelEnv();
+  const rowRoot = renderEnv(env, WIDE).root;
+  const row = findNode(rowRoot, node => node.props?.key === 'session-row:ses_alpha');
+  const titleBox = findNode(row, node => node.props?.key === 'session-title');
+  const sidBox = findNode(row, node => node.props?.key === 'session-sid');
+  press(titleBox);
+  expect(
+    'clicking a session title jumps to that session on the snapshot server',
+    env.calls.tabOpen.length === 1 &&
+      json(env.calls.tabOpen[0]) === json({ server: 'srv-a', sessionId: 'ses_alpha', focus: true }),
+    json(env.calls.tabOpen[0])
+  );
+  press(sidBox);
+  expect(
+    'clicking the short sid copies it and toasts success',
+    env.calls.copy.length === 1 &&
+      env.calls.copy[0] === 'ses_alpha' &&
+      env.calls.toasts.length === 1 &&
+      env.calls.toasts[0].title === 'Session id copied' &&
+      env.calls.toasts[0].description === 'ses_alpha' &&
+      env.calls.toasts[0].variant === 'success',
+    json({ copy: env.calls.copy, toast: env.calls.toasts[0] })
+  );
+  env.calls.toasts.length = 0;
+  env.setCopyThrows(true);
+  press(sidBox);
+  expect(
+    'copy failure shows the error toast',
+    env.calls.toasts.length === 1 &&
+      env.calls.toasts[0].title === 'Could not copy the session id' &&
+      env.calls.toasts[0].variant === 'error'
+  );
+
+  // detail full-sid click copies the full id
+  env.setCopyThrows(false);
+  env.state.select('ses_alpha');
+  const detail = renderEnv(env, WIDE).root;
+  const detailSid = findNode(detail, node => node.props?.key === 'detail-sid');
+  env.calls.copy.length = 0;
+  press(detailSid);
+  expect('clicking the detail sid copies the full sid', env.calls.copy[0] === 'ses_alpha');
+
+  // Jump failure when no server can be resolved.
+  const noServerEnv = makePanelEnv({
+    session: fakeSession('ses_alpha', { serverId: undefined, directory: '/data/project/alpha' }),
+    source: {}
+  });
+  noServerEnv.calls.toasts.length = 0;
+  const noServerRow = findNode(renderEnv(noServerEnv, WIDE).root, node => node.props?.key === 'session-row:ses_alpha');
+  const noServerTitle = findNode(noServerRow, node => node.props?.key === 'session-title');
+  press(noServerTitle);
+  expect(
+    'jump with no server/route shows `row.jumpFailed` and opens no tab',
+    noServerEnv.calls.tabOpen.length === 0 &&
+      noServerEnv.calls.toasts.length === 1 &&
+      noServerEnv.calls.toasts[0].title === 'Could not open that session' &&
+      noServerEnv.calls.toasts[0].description === 'ses_alpha',
+    json(noServerEnv.calls.toasts[0])
+  );
+
+  // Tabs.Open returning null is a failure too (documented "could not open").
+  const env2 = makePanelEnv();
+  env2.setTabResult(() => null);
+  const row2 = findNode(renderEnv(env2, WIDE).root, node => node.props?.key === 'session-row:ses_alpha');
+  press(findNode(row2, node => node.props?.key === 'session-title'));
+  expect(
+    'Tabs.Open answering null surfaces the jump failure toast',
+    env2.calls.toasts.length === 1 && env2.calls.toasts[0].title === 'Could not open that session'
+  );
+}
+
+{
+  // Narrow/wide breakpoint and single-column behavior.
+  const env = makePanelEnv();
+  const wide641 = renderEnv(env, { ...WIDE, width: 641 }).root;
+  const narrow639 = renderEnv(env, { ...NARROW, width: 639 }).root;
+  expect(
+    'layout breakpoint: 641px keeps both panes, 639px shows list only until a selection',
+    findNode(wide641, node => node.props?.key === 'sidebar') !== undefined &&
+      findNode(wide641, node => node.props?.key === 'detail-pane') !== undefined &&
+      findNode(narrow639, node => node.props?.key === 'sidebar') !== undefined &&
+      findNode(narrow639, node => node.props?.key === 'detail-pane') === undefined
+  );
+  expect(
+    'isNarrow: mobile placement is narrow regardless of width; 640 is narrow, 641 wide',
+    panelModule.isNarrow({ placement: 'mobile', width: 1000 }) === true &&
+      panelModule.isNarrow({ placement: 'side', width: 640 }) === true &&
+      panelModule.isNarrow({ placement: 'side', width: 641 }) === false
+  );
+  env.state.select('ses_alpha');
+  const narrowSelected = renderEnv(env, NARROW).root;
+  const back = findNode(narrowSelected, node => node.props?.key === 'detail-back');
+  expect(
+    'narrow + selection shows detail only with a back button',
+    findNode(narrowSelected, node => node.props?.key === 'sidebar') === undefined &&
+      findNode(narrowSelected, node => node.props?.key === 'detail-pane') !== undefined &&
+      collectText(back).includes('← Back to the list'),
+    'narrow detail'
+  );
+  press(back);
+  expect('back clears the selection and returns to the list', env.state.selected === null);
+  const narrowList = renderEnv(env, NARROW).root;
+  expect('narrow after back shows the list again', findNode(narrowList, node => node.props?.key === 'sidebar') !== undefined && findNode(narrowList, node => node.props?.key === 'detail-pane') === undefined);
+
+  const mobileEnv = makePanelEnv();
+  mobileEnv.state.select('ses_alpha');
+  const mobileRoot = renderEnv(mobileEnv, { ...WIDE, placement: 'mobile' }).root;
+  expect(
+    'mobile placement renders the selected detail only (even at width 900)',
+    findNode(mobileRoot, node => node.props?.key === 'detail-back') !== undefined &&
+      findNode(mobileRoot, node => node.props?.key === 'sidebar') === undefined
+  );
+}
+
+{
+  // Local state survives snapshot replacement; disappearing selection toasts.
+  const env = makePanelEnv();
+  env.state.select('ses_alpha');
+  env.state.toggleExpanded('archived:/data/project/alpha');
+  env.state.toggleDecisions();
+  const refreshed = baseSnapshot();
+  refreshed.at = NOW + 2000;
+  env.store.set({ at: refreshed.at, data: refreshed });
+  expect(
+    'a 2 s poll with the same entities keeps selection, archived fold and decision fold (no toast)',
+    env.state.selected === 'ses_alpha' &&
+      env.state.isExpanded('archived:/data/project/alpha') === true &&
+      env.state.decisionOpen === true &&
+      env.calls.toasts.length === 0,
+    json({ selected: env.state.selected, toasts: env.calls.toasts })
+  );
+  const afterRefresh = renderEnv(env, WIDE).root;
+  expect(
+    'refreshed snapshot still renders the selected detail, expanded fold and open inbox',
+    collectText(afterRefresh).includes('Alpha 主线') &&
+      collectText(afterRefresh).includes('归档会话') &&
+      collectText(afterRefresh).includes('▾ Decisions waiting: 2 (⚠1)')
+  );
+
+  // Poll failure (no data) is not a disappearance: selection stays during loading.
+  env.store.set({ data: undefined, loading: true, error: undefined, at: 0 });
+  expect('empty/loading poll does not clear the selection', env.state.selected === 'ses_alpha' && env.calls.toasts.length === 0);
+
+  // Session gone from snapshot → selection cleared + toast.
+  const withoutAlpha = baseSnapshot();
+  withoutAlpha.sessions = withoutAlpha.sessions.filter(session => session.sid !== 'ses_alpha');
+  env.store.set({ data: withoutAlpha, loading: false, at: NOW + 3000 });
+  expect(
+    'a selected session vanishing from the snapshot clears the selection and toasts `panel.selectedGone`',
+    env.state.selected === null &&
+      env.calls.toasts.length === 1 &&
+      env.calls.toasts[0].title === 'Collab' &&
+      env.calls.toasts[0].description === 'That session is no longer in the snapshot',
+    json(env.calls.toasts)
+  );
+
+  // Workspace gone → workspace selection cleared + toast.
+  const wsEnv = makePanelEnv();
+  wsEnv.state.selectWorkspace('/data/project/alpha');
+  const withoutAlphaWs = baseSnapshot();
+  withoutAlphaWs.sessions = withoutAlphaWs.sessions.filter(session => session.workspace !== '/data/project/alpha');
+  withoutAlphaWs.handoffs = withoutAlphaWs.handoffs.filter(handoff => handoff.workspace !== '/data/project/alpha');
+  withoutAlphaWs.queue = [];
+  wsEnv.store.set({ data: withoutAlphaWs, at: NOW + 3000 });
+  expect(
+    'a selected workspace vanishing from the snapshot clears it and toasts `panel.workspaceGone`',
+    wsEnv.state.selectedWorkspace === null &&
+      wsEnv.calls.toasts.length === 1 &&
+      wsEnv.calls.toasts[0].description === 'That workspace is no longer in the snapshot',
+    json(wsEnv.calls.toasts)
+  );
+}
+
+/* ------------------------------------------------ 5. stable rows + memo */
+
+console.log('\n5. stable rows (key / version) + memoized detail');
+{
+  const sidebarCallOf = eachCalls => {
+    const call = eachCalls.find(entry => entry.keys.some(key => String(key).startsWith('workspace:')));
+    return call;
+  };
+  const allRenderKeys = render => {
+    const keys = [];
+    for (const call of render.eachCalls) keys.push(...call.keys.map(String));
+    for (const memo of render.view.memoCalls) keys.push(`memo:${memo.key}`);
+    return keys;
+  };
+
+  const env = makePanelEnv();
+  env.state.select('ses_alpha');
+
+  // Baseline render (fresh view: every list is built and recorded).
+  const first = renderEnv(env, WIDE);
+  const firstSidebar = sidebarCallOf(first.eachCalls);
+  expect(
+    'sidebar is one flat keyed list with unique keys across the whole render',
+    firstSidebar !== undefined &&
+      (() => {
+        const keys = allRenderKeys(first);
+        return new Set(keys).size === keys.length;
+      })(),
+    `${firstSidebar?.keys.length} sidebar keys`
+  );
+  const firstContract = first.eachCalls.find(call => call.keys.some(key => String(key).startsWith('contract:')));
+  const firstDetailLocks = first.eachCalls.find(call => call.keys.some(key => String(key).startsWith('detail-lock:')));
+
+  // Identical content in brand-new objects → identical keys and versions.
+  env.store.set({ data: clone(baseSnapshot()), at: NOW + 2000 });
+  const identical = renderEnv(env, WIDE);
+  const identicalSidebar = sidebarCallOf(identical.eachCalls);
+  expect(
+    'an identical snapshot (new object references) keeps every sidebar key and version stable',
+    json(firstSidebar.keys) === json(identicalSidebar.keys) &&
+      json(firstSidebar.versions) === json(identicalSidebar.versions),
+    `${identicalSidebar.keys.length} keys`
+  );
+  const identicalContract = identical.eachCalls.find(call => call.keys.some(key => String(key).startsWith('contract:')));
+  const identicalLocks = identical.eachCalls.find(call => call.keys.some(key => String(key).startsWith('detail-lock:')));
+  expect(
+    'contract row and detail lock keys/versions are stable across an identical snapshot',
+    json(firstContract.keys) === json(identicalContract.keys) &&
+      json(firstContract.versions) === json(identicalContract.versions) &&
+      json(firstDetailLocks.keys) === json(identicalLocks.keys) &&
+      json(firstDetailLocks.versions) === json(identicalLocks.versions)
+  );
+
+  // Memo: same version hits; contract/title/locale changes rebuild the detail.
+  const view = createFakeView();
+  renderEnv(env, WIDE, view);
+  const memoFirst = view.memoCalls[view.memoCalls.length - 1];
+  env.store.set({ data: clone(baseSnapshot()), at: NOW + 2500 });
+  renderEnv(env, WIDE, view);
+  const memoSecond = view.memoCalls[view.memoCalls.length - 1];
+  expect(
+    'detail memo misses on first render and hits on an identical snapshot (same version, not rebuilt)',
+    memoFirst.key === 'detail' &&
+      memoFirst.hit === false &&
+      memoSecond.key === 'detail' &&
+      memoSecond.hit === true,
+    json({ first: memoFirst.hit, second: memoSecond.hit })
+  );
+
+  // One session title changes → only that row's version changes.
+  const titleChanged = clone(baseSnapshot());
+  titleChanged.sessions.find(session => session.sid === 'ses_beta').title = 'Beta 改名';
+  env.store.set({ data: titleChanged, at: NOW + 3000 });
+  const third = renderEnv(env, WIDE);
+  const thirdSidebar = sidebarCallOf(third.eachCalls);
+  const changedIndexes = firstSidebar.versions
+    .map((version, index) => (version === thirdSidebar.versions[index] ? -1 : index))
+    .filter(index => index >= 0);
+  const betaIndex = firstSidebar.keys.indexOf('session:ses_beta');
+  expect(
+    'changing one session title changes only that session row version (key list unchanged)',
+    json(firstSidebar.keys) === json(thirdSidebar.keys) &&
+      json(changedIndexes) === json([betaIndex]),
+    json({ changedIndexes, betaIndex })
+  );
+  const thirdContract = third.eachCalls.find(call => call.keys.some(key => String(key).startsWith('contract:')));
+  expect(
+    'an unselected session title change leaves the selected detail contract rows untouched',
+    json(firstContract.keys) === json(thirdContract.keys) &&
+      json(firstContract.versions) === json(thirdContract.versions)
+  );
+
+  // Adding a member adds only that key (the workspace counts row version may
+  // change because its printed counts changed).
+  const added = clone(baseSnapshot());
+  added.sessions.push({
+    sid: 'ses_new',
+    title: '新会话',
+    agent: 'build',
+    busy: false,
+    workspace: '/data/project/alpha'
+  });
+  env.store.set({ data: added, at: NOW + 4000 });
+  const fourth = renderEnv(env, WIDE);
+  const fourthSidebar = sidebarCallOf(fourth.eachCalls);
+  const gainedKeys = fourthSidebar.keys.filter(key => !firstSidebar.keys.includes(key));
+  const lostKeys = firstSidebar.keys.filter(key => !fourthSidebar.keys.includes(key));
+  const otherChanged = firstSidebar.keys
+    .map((key, index) => ({ key, index }))
+    .filter(entry => entry.key !== 'workspace:/data/project/alpha')
+    .filter(entry => firstSidebar.versions[entry.index] !== fourthSidebar.versions[fourthSidebar.keys.indexOf(entry.key)]);
+  expect(
+    'adding a session adds only its key; every other row keeps its version (workspace counts row updates)',
+    json(gainedKeys) === json(['session:ses_new']) &&
+      lostKeys.length === 0 &&
+      otherChanged.length === 0 &&
+      firstSidebar.versions[firstSidebar.keys.indexOf('workspace:/data/project/alpha')] !==
+        fourthSidebar.versions[fourthSidebar.keys.indexOf('workspace:/data/project/alpha')],
+    json({ gainedKeys, lostKeys, otherChanged: otherChanged.map(entry => entry.key) })
+  );
+
+  // Removing a session removes only its key.
+  env.store.set({ data: clone(baseSnapshot()), at: NOW + 5000 });
+  const fifth = renderEnv(env, WIDE);
+  const fifthSidebar = sidebarCallOf(fifth.eachCalls);
+  expect(
+    'removing the session drops only its key',
+    json(fifthSidebar.keys) === json(firstSidebar.keys),
+    json(fifthSidebar.keys.filter(key => !firstSidebar.keys.includes(key)))
+  );
+
+  // Toggling archived fold: only the toggle row version changes + key exists.
+  env.state.toggleExpanded('archived:/data/project/alpha');
+  const folded = renderEnv(env, WIDE);
+  const foldedSidebar = sidebarCallOf(folded.eachCalls);
+  const toggleKey = 'archived-toggle:/data/project/alpha';
+  const toggleIndex = foldedSidebar.keys.indexOf(toggleKey);
+  const foldChanged = foldedSidebar.keys
+    .map((key, index) => ({ key, index }))
+    .filter(entry => entry.key !== toggleKey)
+    .filter(entry => firstSidebar.keys.includes(entry.key) && firstSidebar.versions[firstSidebar.keys.indexOf(entry.key)] !== foldedSidebar.versions[entry.index]);
+  expect(
+    'expanding the archived fold changes only the toggle row version and adds session:ses_arch',
+    foldedSidebar.keys.includes('session:ses_arch') &&
+      foldedSidebar.versions[toggleIndex] !== firstSidebar.versions[firstSidebar.keys.indexOf(toggleKey)] &&
+      foldChanged.length === 0,
+    json({ toggleIndex, changed: foldChanged.map(entry => entry.key) })
+  );
+
+  // Contract change: only the selected session row + contract block change;
+  // the detail memo rebuilds and only the todos contract row version changes.
+  const contractChanged = clone(baseSnapshot());
+  contractChanged.sessions.find(session => session.sid === 'ses_alpha').contract.todos.open = 4;
+  env.store.set({ data: contractChanged, at: NOW + 6000 });
+  const sixth = renderEnv(env, WIDE);
+  const sixthSidebar = sidebarCallOf(sixth.eachCalls);
+  const changedRows = sixthSidebar.keys
+    .map((key, index) => ({ key, index }))
+    .filter(entry => foldedSidebar.keys.includes(entry.key) && foldedSidebar.versions[foldedSidebar.keys.indexOf(entry.key)] !== sixthSidebar.versions[entry.index]);
+  expect(
+    'contract change updates only the affected session row (badge) in the sidebar',
+    json(changedRows.map(entry => entry.key)) === json(['session:ses_alpha']),
+    json(changedRows.map(entry => entry.key))
+  );
+  const sixthContract = sixth.eachCalls.find(call => call.keys.some(key => String(key).startsWith('contract:')));
+  const contractChangedKeys = firstContract.keys.filter(
+    (key, index) => firstContract.versions[index] !== sixthContract.versions[firstContract.keys.indexOf(key)]
+  );
+  expect(
+    'only the todos contract row version changes (fixed order, untouched rows stable)',
+    json(firstContract.keys) === json(['contract:mission', 'contract:scope', 'contract:progress', 'contract:todos', 'contract:drift']) &&
+      json(contractChangedKeys) === json(['contract:todos']),
+    json(contractChangedKeys)
+  );
+  renderEnv(env, WIDE, view);
+  const memoAfterContract = view.memoCalls[view.memoCalls.length - 1];
+  expect('contract change rebuilds the detail memo', memoAfterContract.key === 'detail' && memoAfterContract.hit === false, json({ hit: memoAfterContract.hit }));
+
+  // Lock field change: only that lock row changes inside detail items.
+  const lockChanged = clone(contractChanged);
+  lockChanged.locks.find(lock => lock.resource === 'named:build').expiresInMs = 90000;
+  env.store.set({ data: lockChanged, at: NOW + 7000 });
+  const seventh = renderEnv(env, WIDE);
+  const sixthDetailLocks = sixth.eachCalls.find(call => call.keys.some(key => String(key).startsWith('detail-lock:')));
+  const seventhDetailLocks = seventh.eachCalls.find(call => call.keys.some(key => String(key).startsWith('detail-lock:')));
+  const changedLocks = sixthDetailLocks.keys.filter(
+    (key, index) => sixthDetailLocks.versions[index] !== seventhDetailLocks.versions[sixthDetailLocks.keys.indexOf(key)]
+  );
+  const seventhSidebar = sidebarCallOf(seventh.eachCalls);
+  expect(
+    'lock expiresInMs change rebuilds only that lock row; sidebar rows stay stable',
+    json(changedLocks) === json(['detail-lock:named:build']) &&
+      json(seventhSidebar.keys) === json(sixthSidebar.keys) &&
+      json(seventhSidebar.versions) === json(sixthSidebar.versions),
+    json({ changedLocks })
+  );
+
+  // Locale switch changes versions so memoized rows re-render in the new language.
+  env.i18n.setLocale('zh');
+  const eighth = renderEnv(env, WIDE, view);
+  const eighthSidebar = sidebarCallOf(eighth.eachCalls);
+  expect(
+    'locale switch changes row versions and rebuilds the detail memo in the new language',
+    eighthSidebar.versions.some((version, index) => version !== seventhSidebar.versions[index]) &&
+      collectText(eighth.root).includes('会话契约') &&
+      view.memoCalls[view.memoCalls.length - 1].key === 'detail' &&
+      view.memoCalls[view.memoCalls.length - 1].hit === false,
+    'locale versions'
+  );
+}
+
+/* ------------------------------------------------------------------ summary */
+
+const failed = checks.filter(check => !check.ok);
+console.log(`\n=== ${checks.length - failed.length}/${checks.length} checks passed`);
+if (failed.length) {
+  for (const check of failed) console.log(`FAIL: ${check.title}`);
+  process.exit(1);
+}
+process.exit(0);

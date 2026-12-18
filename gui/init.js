@@ -1,13 +1,17 @@
 // OpenCode Desktop GUI plugin (Psychoscript, contract 1.22).
 //
-// P1 skeleton: registers the panel plus two extra entry points (command and
-// session.panel menu) without touching RPC yet. The data store, board
-// derivation, graph and action hooks land in P2-P4; keep the setup small and
-// move logic into ./lib/*.js as those phases arrive.
+// One window = one snapshot store (one 2 s poll, one RPC per tick) shared by
+// every contribution: the side panel, the + menu item, the command, the
+// titlebar pill, the session-header counts and the composer pill. Entries only
+// open the panel or read the same store; none opens a second stream.
 'use strict';
 
 const plugin = require('@opencode/plugin');
-const ui = require('@opencode/ui');
+
+const { createSnapshotStore } = require('./lib/store.js');
+const { createPanelState, renderPanel } = require('./lib/panel.js');
+const entries = require('./lib/entries.js');
+const interact = require('./lib/interact.js');
 
 const PLUGIN_VERSION = '0.11.0-rc.1';
 const PANEL_ID = 'main';
@@ -15,73 +19,114 @@ const PANEL_ID = 'main';
 module.exports = plugin.defineWindow((ctx) => {
   const options = ctx.options || {};
   const autoOpen = options.autoOpen !== false;
+  const t = interact.createT(ctx);
 
-  const getLayout = () => ctx.GetService('Layout');
-  const getSessions = () => ctx.GetService('Sessions');
-  const getToast = () => ctx.GetService('Toast');
+  // One store per window (and per plugin load): the panel and all entry points
+  // read it. `store.start()` loads at once and ticks every 2 s; the store also
+  // restarts itself when sessions appear later (`Sessions.Changed`) or the
+  // routed session/server switches (`Sessions.RoutedChanged`).
+  const store = createSnapshotStore(ctx);
+  store.start();
 
-  const showProbeToast = () => {
-    getToast().Info(
-      `Collab ${PLUGIN_VERSION}`,
-      `contract ${ctx.contract} · panel "${ctx.id}:${PANEL_ID}" · no routed session`
-    );
-  };
-
+  // Window-local UI state: selected session/workspace, archived folds and the
+  // decision inbox fold survive every 2 s snapshot replacement.
+  const panelState = createPanelState(ctx, store, { t });
+  const openDeps = { t, version: PLUGIN_VERSION, panelId: PANEL_ID };
   /** @param {string} [sessionId] */
-  const openCollab = (sessionId) => {
-    const session = sessionId || getSessions().Routed()?.id;
-    if (!session) {
-      showProbeToast();
-      return;
-    }
-    getLayout().OpenPanel(PANEL_ID, sessionId ? { sessionId } : undefined);
-  };
+  const openOrProbe = sessionId => interact.openPanelOrProbe(ctx, openDeps, sessionId);
+
+  /** @type {{ ctx: any, store: any, state: any, t: any, slots?: any }} */
+  const panelDeps = { ctx, store, state: panelState, t };
 
   ctx.AddPanel({
     id: PANEL_ID,
-    title: 'Collab',
-    description: 'Cross-session collaboration board',
+    title: t('panel.title'),
+    description: t('panel.description'),
     icon: 'lock',
     order: 20,
-    width: 360,
+    width: 720,
     fallback: true,
-    mobile: { title: 'Collab', order: 20, kind: 'tab', icon: 'lock' },
-    list: (_sessionId, open) => {
-      if (!autoOpen && !open.includes(PANEL_ID)) return [];
-      return [{ instance: PANEL_ID, title: 'Collab', icon: 'lock' }];
+    mobile: { title: t('panel.title'), order: 60, kind: 'menu', icon: 'lock' },
+    list: (sessionId, open) => {
+      const openList = Array.isArray(open) ? open : [];
+      if (
+        !autoOpen &&
+        !openList.includes(PANEL_ID) &&
+        !openList.includes(`${ctx.id}:${PANEL_ID}`)
+      ) {
+        return [];
+      }
+      return [{ instance: PANEL_ID, title: t('panel.title'), icon: 'lock', fallback: true }];
     },
-    render: (view, props) => {
-      const sessionId = props?.sessionId || '';
-      return ui.col({ pad: 12, gap: 8, grow: 1 }, [
-        ui.text(`Collab ${PLUGIN_VERSION}`, { role: 'heading' }),
-        ui.text(`contract ${ctx.contract} · plugin ${ctx.id}`),
-        ui.text(sessionId ? `session ${sessionId}` : 'no routed session'),
-        ui.text(props?.directory ? `workspace ${props.directory}` : 'no workspace')
-      ]);
-    }
+    render: (view, props) => renderPanel(view, props, panelDeps)
   });
 
   ctx.AddCommand({
     id: 'open',
-    title: 'Collab: Open panel',
-    description: 'Open the Collab sidebar panel',
-    keywords: 'collab handoff lock queue sidebar',
-    group: 'Collab',
+    title: t('command.open'),
+    description: t('command.description'),
+    keywords: 'collab lease lock handoff queue 协作 租约 交接 队列',
+    group: t('command.group'),
     section: 'navigation',
     bind: 'mod+shift+l',
     slash: { name: 'collab' },
-    run: () => openCollab()
+    enabled: () => {
+      try {
+        const sessions = ctx.GetService('Sessions');
+        const routed = sessions.Routed();
+        return Boolean(routed && routed.id);
+      } catch {
+        return false;
+      }
+    },
+    run: () => {
+      openOrProbe();
+    }
   });
 
   ctx.AddMenuItem({
     menu: 'session.panel',
     id: 'open',
-    title: 'Collab',
+    title: t('panel.open'),
     icon: 'lock',
-    opened: (sessionId) => {
-      const state = getLayout().PanelState(PANEL_ID, sessionId);
-      return state === 'selected' || state === 'visible';
+    opened: sessionId => {
+      try {
+        const stateValue = ctx.GetService('Layout').PanelState(PANEL_ID, sessionId);
+        return stateValue === 'selected' || stateValue === 'visible';
+      } catch {
+        return false;
+      }
     },
-    run: (sessionId) => openCollab(sessionId)
+    run: sessionId => openOrProbe(sessionId)
+  });
+
+  ctx.AddTitlebarItem({
+    id: 'status',
+    show: () => entries.titlebarView(store, t),
+    run: () => openOrProbe()
+  });
+
+  ctx.AddSlot({
+    id: 'header',
+    at: 'session.header',
+    order: 20,
+    render: (view, props) =>
+      entries.headerCountsNode(view, props, {
+        ctx,
+        store,
+        t,
+        version: PLUGIN_VERSION,
+        panelId: PANEL_ID
+      })
+  });
+
+  ctx.AddComposerPill({
+    id: 'collab',
+    order: 20,
+    show: props => {
+      const snapshot = store.state.data;
+      const sid = props && props.sessionId ? String(props.sessionId) : '';
+      return entries.composerPillView(snapshot, sid, t);
+    }
   });
 });

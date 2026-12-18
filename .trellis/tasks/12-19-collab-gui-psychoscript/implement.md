@@ -59,12 +59,15 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
 
 ## P3 只读 UI + 全部入口
 
-- [ ] `gui/lib/panel.js`：看板双栏（`props.width`/窄屏）、工作区/会话分组、archived 折叠、
-      spawned、孤儿行、契约徽标与详情、决策清单、状态行、只读提示；稳定行用 `view.each` + `view.Memo`。
-- [ ] 入口：Panel（autoOpen + include list）、`+` 菜单、`collab.open` 命令（`mod+shift+l`、`/collab`、
-      无会话探针 toast）、标题栏 `collab N` pill、`session.header` 计数条、composer pill。
-- [ ] i18n：`locales/en.json`、`locales/zh.json` 覆盖旧 key；`I18n.T` 接线。
-- [ ] 渲染测试补齐（结构、稳定行、入口、i18n）。
+- [x] `gui/lib/panel.js`：看板双栏（`props.width`/窄屏）、工作区/会话分组、archived 折叠、
+      spawned、孤儿行、契约徽标与详情、决策清单、状态行、只读提示；稳定行用 `view.each` + `view.Memo`
+      （flat keyed 列表 + 行 version JSON；P4 图/操作行预留 `deps.slots.graph/actions`）。
+- [x] 入口：Panel（autoOpen + include list）、`+` 菜单、`collab.open` 命令（`mod+shift+l`、`/collab`、
+      无会话探针 toast）、标题栏 `collab N` pill、`session.header` 计数条、composer pill
+      （`gui/lib/entries.js` + `interact.js`；store 加 `Sessions.Changed` 让会话稍后出现也能启动轮询）。
+- [x] i18n：`locales/en.json`、`locales/zh.json` 覆盖旧 key（各 106 key、集合一致）；`I18n.T` 接线。
+- [x] 渲染测试补齐（`test/gui-psycho-panel.mjs` 112 项：结构、稳定行、入口、i18n）。
+      `pnpm test` 20 套全绿；`tsc --noEmit -p gui` 通过；隔离 2.6.4 serve `features.gui:true` 无 legacy 警告。
 
 验证：`node test/gui-psycho.mjs`；2.6.4 本地/隔离环境冒烟看到全部入口。
 

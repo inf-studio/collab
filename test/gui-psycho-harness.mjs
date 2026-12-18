@@ -338,3 +338,168 @@ export function createFakeCtx(options = {}) {
     }
   };
 }
+
+/**
+ * The plugin's real locale catalogs (`gui/locales/*.json`) with the 2.6.x
+ * `I18n.T` rules: `{{name}}` placeholders and `count` plural category lookup
+ * (`key.one` / `key.other`). `setLocale` switches the active catalog.
+ * @param {'en' | 'zh' | string} [initialLocale]
+ */
+export function createFakeI18n(initialLocale = 'en') {
+  let locale = initialLocale;
+  /** @type {Map<string, Record<string, string>>} */
+  const catalogs = new Map();
+  const catalogue = id => {
+    if (catalogs.has(id)) return catalogs.get(id);
+    const path = resolve(ROOT, `gui/locales/${id}.json`);
+    const loaded = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
+    catalogs.set(id, loaded);
+    return loaded;
+  };
+  const changed = createFakeSignal();
+  const has = key => {
+    const catalog = catalogue(locale) || catalogue('en') || {};
+    if (Object.prototype.hasOwnProperty.call(catalog, key)) return true;
+    return ['.one', '.other'].some(suffix => Object.prototype.hasOwnProperty.call(catalog, `${key}${suffix}`));
+  };
+  const t = (key, args) => {
+    const catalog = catalogue(locale) || catalogue('en') || {};
+    let lookup = key;
+    if (args && typeof args === 'object' && typeof args.count === 'number') {
+      const category = args.count === 1 ? 'one' : 'other';
+      if (Object.prototype.hasOwnProperty.call(catalog, `${key}.${category}`)) lookup = `${key}.${category}`;
+      else if (Object.prototype.hasOwnProperty.call(catalog, `${key}.other`)) lookup = `${key}.other`;
+    }
+    let text = Object.prototype.hasOwnProperty.call(catalog, lookup) ? String(catalog[lookup]) : key;
+    if (args && typeof args === 'object') {
+      text = text.replace(/\{\{(\w+)\}\}/g, (_, name) => {
+        const value = args[name];
+        return value === undefined || value === null ? '' : String(value);
+      });
+    }
+    return text;
+  };
+  const service = {
+    T: t,
+    Has: has,
+    Locale: () => ({ id: locale, tag: locale, name: locale, direction: 'ltr' }),
+    Changed: changed.signal
+  };
+  return {
+    service,
+    t,
+    changed,
+    get locale() {
+      return locale;
+    },
+    setLocale(next) {
+      locale = next;
+      changed.fire({ id: next });
+    }
+  };
+}
+
+/**
+ * A node-descriptor fake of `@opencode/ui`: every constructor returns
+ * `{ type, props, content?, children }`. `ui.each` eagerly builds its items and
+ * records each call's keys and versions so tests can assert stable-row
+ * semantics.
+ */
+export function createFakeUi() {
+  /** @type {Array<{ keys: any[], versions: any[], items: any[] }>} */
+  const eachCalls = [];
+  const construct = type => (props, ...rest) => {
+    if (type === 'text') {
+      const content = props;
+      const textProps = rest[0] && typeof rest[0] === 'object' ? rest[0] : {};
+      return { type: 'text', content, props: textProps, children: [] };
+    }
+    const nodeProps = props && typeof props === 'object' ? props : {};
+    const children = [];
+    const add = value => {
+      if (Array.isArray(value)) {
+        for (const entry of value) add(entry);
+      } else if (value !== undefined && value !== null && value !== false) {
+        children.push(value);
+      }
+    };
+    for (const part of rest) add(part);
+    return { type, props: nodeProps, children };
+  };
+  const ui = {
+    box: construct('box'),
+    row: construct('row'),
+    col: construct('col'),
+    frame: construct('frame'),
+    spacer: construct('spacer'),
+    divider: construct('divider'),
+    text: construct('text'),
+    icon: construct('icon'),
+    button: construct('button'),
+    iconButton: construct('iconButton'),
+    badge: construct('badge'),
+    pill: construct('pill'),
+    image: construct('image'),
+    canvas: construct('canvas'),
+    each(items, key, version, build) {
+      const list = Array.isArray(items) ? items : [];
+      const keyOf = typeof key === 'function' ? key : item => item?.[key];
+      const versionOf = typeof version === 'function' ? version : item => item?.[version];
+      const keys = list.map((item, index) => keyOf(item, index));
+      const versions = list.map((item, index) => versionOf(item, index));
+      const nodes = list.map((item, index) => build(item, index));
+      eachCalls.push({ keys, versions, items: list.slice() });
+      return nodes;
+    }
+  };
+  return { ui, eachCalls };
+}
+
+/**
+ * A `View` fake with a real key+version memo cache so tests can prove a memo
+ * was hit (unchanged data) or rebuilt (only the changed version).
+ */
+export function createFakeView() {
+  /** @type {Map<string, { version: any, node: any }>} */
+  const cache = new Map();
+  /** @type {Array<{ key: string, version: any, hit: boolean }>} */
+  const memoCalls = [];
+  return {
+    dark: false,
+    reducedMotion: false,
+    Memo(key, version, build) {
+      const existing = cache.get(key);
+      if (existing && existing.version === version) {
+        memoCalls.push({ key, version, hit: true });
+        return existing.node;
+      }
+      const node = build();
+      cache.set(key, { version, node });
+      memoCalls.push({ key, version, hit: false });
+      return node;
+    },
+    Handler(callback) {
+      return callback;
+    },
+    memoCalls,
+    cache
+  };
+}
+
+/** A simple mutable store double whose `changed` signal drives panel state. */
+export function createFakeStore(initial = {}) {
+  const changed = createFakeSignal();
+  const store = {
+    state: { at: 0, loading: true, data: undefined, error: undefined, sourceKey: '', source: {}, ...initial },
+    changed: changed.signal,
+    version: () => changed.version(),
+    set(patch) {
+      store.state = { ...store.state, ...patch };
+      changed.fire();
+    },
+    fire() {
+      changed.fire();
+    }
+  };
+  return store;
+}
