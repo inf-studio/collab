@@ -11,8 +11,9 @@
   `Plugin.Plugin` 做一次签名对齐（type-only，构建后即可移除）。
 - 构建产物：`dist/index.js`（ESM）+ `dist/index.d.ts`，可被 `opencode plugin add` 识别。
 - 另有**可选**的两个只读视图（server 部分完全不依赖它们）：
-  `dist/gui-experimental.cjs`（`./gui-experimental`，Desktop 侧栏 + composer pill + 命令 + 会话头计数条）与
+  `gui/plugin.toml`（`./gui-experimental`，OpenCode ≥2.6.x 的 Psychoscript Desktop GUI：侧栏看板 + `ui.canvas` 关系图 + composer pill + 命令 + 会话头计数条）与
   `dist/tui.js`（`./tui`，TUI 的 `collab.status` 面板 + 可展开的侧栏摘要）。
+  旧 Electron `.cjs` GUI（0.10.x 及更早宿主）不再被 OpenCode 2.6.x 加载。
 
 ## 能力范围
 
@@ -149,7 +150,7 @@ TUI 走宿主给它的 `ctx.client`。
 
 | 客户端 | 入口 | 说明 |
 | --- | --- | --- |
-| **Desktop**（图形窗口） | ① 命令面板里的 **`collab.open`**「打开协作面板」（默认键 `mod+shift+l`，`/collab`）；② 会话头部**常驻计数条** `持有 N · 排队 M · 待受保护 K · 宿主排队 J`（点一下开面板；口径见下）；③ 标题栏 **`collab` pill**（常驻；有会话点开面板，无会话弹「已加载」toast）；④ 侧栏 `collab` 标签 / 侧栏 **+** 菜单 | `./gui-experimental` 的 GUI 部件。`options.autoOpen:false` 可关掉侧栏标签自启（命令、计数条、pill 与 **+** 菜单仍在） |
+| **Desktop**（图形窗口） | ① 命令面板里的 **`collab.open`**「打开协作面板」（默认键 `mod+shift+l`，`/collab`）；② 会话头部**常驻计数条** `持有 N · 排队 M · 待受保护 K · 宿主排队 J`（点一下开面板；口径见下）；③ 标题栏 **`collab` pill**（常驻；有会话点开面板，无会话弹「已加载」toast）；④ 侧栏 `collab` 标签 / 侧栏 **+** 菜单 | `./gui-experimental` 的 GUI 部件（0.11.x：`gui/plugin.toml` Psychoscript，OpenCode ≥2.6.x）。`options.autoOpen:false` 可关掉侧栏标签自启（命令、计数条、pill 与 **+** 菜单仍在） |
 | **TUI**（终端） | `/collab`（快捷键 `ctrl+shift+l`，也在命令面板里）；侧栏摘要行**点击**展开 | `./tui` 部件。打开 `session.panel` 里的 `collab.status` 面板；侧栏一行 `锁 N · 排 M · 待 K · 宿 J`，点 `▸`/`▾` 行展开最多 4 行明细，点明细行开面板 |
 | Web / 其它客户端 | 没有视图 | 用 `collab_locks` / `collab_list` 的文本视图 |
 
@@ -252,8 +253,8 @@ sidecar）。所以「远端窗口里没有 collab」是平台行为，不是加
 opencode api get "/api/plugin?location%5Bdirectory%5D=$PWD"   # 列表里应有 collab，且没有 failed
 ```
 
-远端部署（Desktop 连 Linux server）时，GUI bundle 由**远端** server 提供：`GET /api/plugin/gui?id=collab`
-返回 `dist/gui-experimental.cjs`。但桌面端宿主只为本机 sidecar 建 GUI 宿主，**不会**为远端窗口加载它
+远端部署（Desktop 连 Linux server）时，GUI manifest 由**远端** server 提供：`GET /api/plugin/gui?id=collab`
+返回 `gui/plugin.toml` 的 descriptor（0.11.x Psychoscript；0.10.x 及更早是 `dist/gui-experimental.cjs`）。但桌面端宿主只为本机 sidecar 建 GUI 宿主，**不会**为远端窗口加载它
 （0.5.3 已用桌面端源码确认）——所以「200 但窗口里没标签」对远端是**预期行为**，解决方式是装到本机
 （上一节）。本机安装后 `GET` 走本机 sidecar；请求 404/500 才说明插件没加载或产物缺失，先修 server 侧。
 本机 pill 与第 4 步 toast 都正常 = GUI 端到端可用，剩下的差异在窗口/客户端侧（见 `docs/collab.md` §11.11.4）。
@@ -346,6 +347,8 @@ opencode plugin remove @inf-studio/collab     # 包安装
 
 | 包版本  | OpenCode | Node      | 说明                                              |
 | ------- | -------- | --------- | ------------------------------------------------- |
+| `0.11.x` | `2.6.x` | `>=22.18` | **0.11.0-rc.1** Desktop GUI 迁移到 OpenCode 2.6.x 的 **Psychoscript** 格式（`./gui-experimental` → `gui/plugin.toml`，contract 1.22，`capabilities=["server-rpc"]`；`gui/lib/*` 零构建 JS + 构建期打包的 `gui/lib/core.js`）：看板/契约块/决策清单/孤儿行、`ui.canvas` 关系图（缩放/拖拽/点选/悬停/折叠）、四动作确认（Dialog；缺失时两击回退）/toast/刷新、六个入口、中英 i18n、稳定 keyed 行、隐藏窗口暂停轮询；server/TUI/29 工具与 `collab.state` RPC 不变。**只支持 ≥2.6.x**；≤2.5 继续用 0.10.x。旧 `src/gui.tsx`/`.cjs` 构建为过渡测试保留，验收后删 |
+| `0.10.x` | `2.3.x`–`2.5.x` | `>=22.18` | Desktop GUI 用旧 Electron `.cjs` GUI API（`@opencode/plugin@2.3.x`）；**2.6.x 已不支持**（请升 0.11.x，工具/存储/RPC 兼容） |
 | `0.9.x` | `2.3.x`  | `>=22.18` | **0.9.7** 看板显示会话契约（快照可选 `contract` + 列表徽标 + 右详情契约块 + TUI 详情一行，只读）+ 人类决策清单（`collab_decision_inbox`，28 → 29 个工具：跨 key 聚合 open 决策、最老在上、冲突 TTL；快照可选 `decisions`，GUI 顶部 `待决策 N`、点行只跳会话；零写入，账本不存在不建目录）；**0.9.6** 改投递节奏（工具数不变，28）：非紧急消息进 2 分钟窗口合并为一条（`items[]`，原始 `sentAt`、thread 顺序不变；同 thread+factId 或同文合并、保留最后一条），`escalate` / 结构化 `blocked` / 受保护目标 / 交接单（`bid`）/ `force:true` 直通；**无增量不发**（新事实 / 状态变化 / 本轮证据 / 回答未答问题四类，全为否只记 `noopCount`/`lastNoopAt`，`collab_status` 可见）；缓冲区 `collab-pacing.json`（`tmp+rename` + `<file>.lock`，定时器 `unref`，`context` 每轮补投到期窗口，失败保留 item 重投）；`metrics` 每日 `msg_count`（按 id 形状排除重发行）/ `noop_count` / `late_count` / `median_gap_ms`（全机口径；`metrics` 表补两列）；配置 `windowMs` / `directKinds`（默认 `[]`，架构直通不靠它）/ `suppressNoDelta`；增量基线按 **`from→target` 对**各存一份（同一事实发给 B 之后仍会发给 C）；**0.9.5** 新增决策账本与角色四元组（`src/core/decisions.ts` + `collab_decide`，27 → 28 个工具）：`~/.config/opencode/collab-decisions/<key>.json`（key = threadID **或** bid，thread 无交接记录也能开），`D1`/`D2`… 每个 key 独立、`tmp+rename` + 跨进程 `<file>.lock`；`open`（`options≥2`）/ `answer`（**仅 owner**，已回答需先 `supersede`）/ `supersede`（记 `by`+`reason`）/ `list`；同问（NFKC + 去空白/标点/大小写后 sha1）拒绝并返回既有 `D#`，同一 key 的手工 open ≤3（D9，conflict 单独配额）；`owner` 缺省 = 契约 `decider` → 发单方；**提问方是当事人**（`askedBy`：看得见 `[decide]`、可 supersede，但不能 answer）；`supersede` 允许提问方 / owner / 该 thread（或交接单）的参与方；角色四元组 `requester/implementer/decider/verifier`（注入**静态** `[role:…]`，并入 `[mission]` 首行，**不做任何文本推断**）；`[decide]` 一行（`D2@t_… open（等 …）`）；`conflict` 自动开一条决策且该 thread/bid 只读直到 answer/supersede（owner 缺省 = 收到分叉的本会话；**24h 未回答自动作废**，不会永久只读）；`decision:<key>#D#` 走**单一 resolver**（账本优先、旧 `decisions[]` 兼容，跨 key 重名报歧义）；**0.9.4** 新增事实账本（`src/core/facts.ts` / `tri-state.ts` / `glossary.ts` + `collab_fact`，26 → 27 个工具）：工作区级 `collab-facts.json`（`settle` / `retract` / `invalidate` / `list`，`F1`…`F#` 可寻址，`epoch` 只在作废后 +1，同 claim 覆盖，2000 条上限，跨进程 `<file>.lock` + `tmp+rename`）；证据等级 `measured`/`inferred`/`relayed`/`unknown`（`relayed`/`unknown` 不得被引用为证据，未标注消息注入 `[未标注]`）；三态 `fresh`/`stale`/`conflict`（无 `basedOn` → `fresh`+`[基线未知]`，`stale` 只回增量 ≤30%）；`invalidate` 工作区级传播（注入 `[retracted:F3→F4]`）并在途 todo 标 `staleWork`+`⚠失效`（不关闭，按 `ref.workspace` 过滤）；`metrics.retract_count` 含 retract/supersede，`metrics.staleDeliveries` 记每次 stale 投递；每对会话 3–10 条术语表（`[glossary]` 一行，同一术语第 2 次冲突拒绝发送）；**0.9.3** 新增漂移检测与挂起唤醒（`src/core/drift.ts` / `wake.ts`）：连续 5 轮无 mainline evidence / 主线挂起 > 2h / suspended 24h 未醒 / 上次未处置 → `[drift]`（≤2 行），必须用 `collab_mission {action:"resume",next}` / `{action:"block",on,reason}` / `{action:"done"}`（`done` 必须已有 mainline next-up 待办）三选一落账，未处置下一轮带 `[未处置]`；`collab_todo suspend` 的 `wakeWhen` 结构化（`reply`/`decision`/`time`/`manual`，`time` 必须未来，其余 24h 兜底），到期转 `drifted` 且不自动关闭；工具数不变（26）；**0.9.2** 新增协作闸门（`src/core/gate.ts` / `audit.ts`）：**接单前模型表态**（`collab_accept` 的 `scopeCheck`，插件不做语义判断）+ 每次表态写 `collab-audit.jsonl`（`inScope`/`verifiedBy`/`approvedBy`）+ 人类 `override{reason,approvedBy}` + `openTodos ≥ 8` 只提醒不拦 + `broadcast`/`handoff` 永不拒绝 + `reply`/`send` 不校验 + `gate:"warn"|"off"` 回滚开关；删除关键词/别名匹配（连同注入里的 `[scope]`，五段→四段）；工具数不变（26）；**0.9.1** 新增会话契约（`collab_mission` / `collab_progress` / `collab_todo`，23 → 26 个工具）+ 每轮五段注入（`[mission]/[todo]/[drift]/[scope]/[progress]`，≤12 行，不写 `injected[]`）+ 主线锚解析 + evidence 校验（commit/file/test/decision）+ `[未收尾]` 回溯标记；**0.9.0** 新增消息历史 + 可重建索引：每条投递写一行 `Envelope` 到 `collab-messages.jsonl`（全文，>1MB 分片），并投影到 `collab.db`（8 表 + FTS5，WAL）；新增 `collab_index`（`stats`/`rebuild`/`backfill`，22 → 23 个工具）；`storage:"json"` 回滚开关不 import sqlite；现有工具输出契约不变（读路径仍以 JSON 为真源，看板只多一个 `[索引不可用]` 标记） |
 | `0.5.x` | `2.3.x`  | `>=22.18` | 只加**只读入口**：**0.5.3** 快照改为按「会话所属服务器」取 client（远端会话读远端 `server.client`，跨服务器切换不串台、迟到回包丢弃）+ 探针/面板标出数据源服务器 + 文档写明 Desktop 必须装在本机；**0.5.2** 修 R-7（切会话时在飞的请求会吞掉重载，`queue` 最多滞留 2 s 旧会话数字）+ 新增标题栏 `collab` pill 探针（无会话点击弹「已加载」toast）；0.5.1 新增 Desktop `collab.open` 命令（`mod+shift+l` / `/collab`）+ 会话头计数条（`session.header`）+ TUI 侧栏摘要点击展开/折叠；0.5.0 新增 spawn 会话自动归档。契约 / 工具 / RPC 形状不变 |
 | `0.4.x` | `2.3.x`  | `>=22.18` | 新增 `collab_request_owner`（受保护目标请求队列，pull 模型）+ `expected:"research"`；同工作区 `collab_broadcast` 改为拒绝（用 `collab_handoff`）；0.4.1 受保护注入按提案去重（追加提示与队列行合计 ≤3 行、只显示最新一条）；**0.4.2** 修复 GUI 首启看不到侧栏（入口判定死锁）+ 新增 TUI 状态视图（`./tui`，`/collab`）+ 快照增加 `queue`（本人提交给受保护会话的请求） |
@@ -359,8 +362,10 @@ opencode plugin remove @inf-studio/collab     # 包安装
 `allowBuilds: esbuild`（pnpm 12 的构建脚本白名单）。宿主的 `ctx.rpc` 缺失时只跳过视图注册
 （日志 `rpc skipped`），工具照常工作。
 
-> 两个视图用的都是宿主 **experimental** API：GUI 走 `@opencode/plugin/gui`（`vite.gui.config.ts`），
-> TUI 走 `@opencode/plugin/tui` + `@opentui/solid`（`vite.tui.config.ts`）。
+> 视图都基于宿主 **experimental** API：GUI 0.11.x 走 Psychoscript（`gui/`，类型来自
+> `@opencode/plugin@2.6.x` 的 `gui-experimental`，contract 1.22）；旧 SolidJS GUI（`src/gui.tsx` /
+> `vite.gui.config.ts`）与 `@opencode/plugin-legacy` 别名只在 0.11.0 真机验收前保留。TUI 仍走
+> `@opencode/plugin/tui` + `@opentui/solid`（`vite.tui.config.ts`）。
 > `@opentui/core` / `@opentui/solid` / `solid-js` 只是 **optional peer**（宿主自己提供，构建时用
 > 本地 devDependency）；server 产物 `dist/index.js` 仍然零运行时依赖。
 
@@ -446,7 +451,8 @@ pnpm test          # build + 900 项 harness + 13 项只读默认 + 20 项看板
 
 源码结构：`src/core`（存储/领取/打分/回执/血缘/上报/挂起/租约/队列/归档/侧栏快照/thread 索引）、`src/tools`（二十二个工具）、
 `src/hooks`（context 注入）、`src/config.ts`、`src/rpc.ts`（`collab.state` 契约）、
-`src/gui.tsx`（`./gui-experimental`：Panel + ComposerPill + 命令 + `session.header` 计数条 + 标题栏 pill 探针，只在 `setup` 里跑）、
+`gui/`（`./gui-experimental`：Psychoscript manifest `gui/plugin.toml` + `init.js` + `lib/*`；OpenCode ≥2.6.x）、
+`src/gui.tsx`（旧 SolidJS GUI，仅过渡保留到 0.11.0 验收后删）、
 `src/tui.tsx`（`./tui`：`collab.status` 面板 + 可展开的侧栏摘要 + `/collab` 命令，只读）、
 `src/index.ts`（`Plugin.define` 等价装配 + `ctx.rpc.register`）、
 `scripts/collab-triage.mjs`（维护方 triage，零依赖）。

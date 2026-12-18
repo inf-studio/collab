@@ -1,6 +1,7 @@
 # OpenCode 插件 UI（GUI / TUI）约定
 
-适用于 `src/gui.tsx`、`src/tui.tsx` 及其测试。这里的规则来自 0.4.2 / 0.5.1 两次实际踩坑，不是理想设计。
+适用于 `gui/`（0.11.x Psychoscript GUI）、`src/gui.tsx`（旧 SolidJS GUI，仅过渡保留）、`src/tui.tsx` 及其测试。
+这里的规则来自 0.4.2 / 0.5.1 / 0.11.0 实际踩坑，不是理想设计。
 
 ## 1. 能挂在哪里（Desktop GUI）
 
@@ -147,6 +148,32 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 - 凡在滚动容器内的行都要稳定化，**包括孤儿行**（locks / handoffs / queue）——漏一类，该类行每轮仍被摘挂。
 - 测试：迷你 DOM 必须实现**最小 clamp 模型**（`clientHeight` + 删子节点时沿 parent 链夹 `scrollTop`），
   否则「滚动保持」断言恒真、打不回原 bug。主assert 用**节点身份**（同一行是同一对象），滚动值是伴生观测。
+
+## 2.9.10 OpenCode 2.6.x Psychoscript GUI（0.11.0）
+
+- 2.6.x 宿主**拒绝旧 Electron `.cjs` GUI**（日志 `legacy Electron .cjs GUI bundle is no longer supported`；
+  `/api/plugin` 缺 `features.gui`）。`./gui-experimental` 必须**直接导出 `plugin.toml`**，contract `1.22`，
+  `capabilities=["server-rpc"]`。零构建 JS 直接发布（`require('@opencode/plugin')` / `@opencode/ui`，相对 require 本地模块）。
+- **`ui.canvas.viewBox` 是 `[width, height]` 二元组**，不是 SVG `[x,y,w,h]`；所有 `CanvasOp` 坐标要平移
+  `-box.x/-box.y`，命中测试才仍可用世界坐标；测试必须断言 `viewBox.length === 2` 并断言 shapes 平移（否则自证）。
+- `PanelState` 四态 `closed/listed/selected/visible`：`+` 菜单 `opened` 用 `state !== 'closed'`（`listed` = 面板已开但未选中）。
+  `PanelSpec.list` 使面板成为 instance panel → `Layout.OpenPanel(id, { instance: id, sessionId? })`。
+- `Server.RpcAsync('collab.state','snapshot',input)`：2.6.4 HTTP 信封 `{input}` → `{output}`；`ServerResponse` 形如
+  `{ok,status,json,text,error}`，`ok!==true` 要抛/记错误并**保留旧快照**；解包兼容已解包快照。
+- 隐藏窗口不轮询：没有 `document.hidden`，用 `App.VisibilityChanged`（false → stop，true → start，复用单 timer）；
+  `ctx.Disposing` + `task.signal` 清理 timer/连接。
+- **locale 必须进所有 memo/each version**（`actions` / `contract` 行 / `graph` / 行列表）：否则切语言后旧节点缓存不重建。
+- 稳定行：`view.each(items, key, version, build)`；version = 行渲染字段 + 本地标志（selected/expanded）× locale；
+  禁止下标 key 或恒定 version；同数据重渲染必须同 key/version，单字段变化只变对应行。
+- 纯逻辑复用：`src/core/**` 保持真源，`scripts/build-gui-core.mjs`（Vite lib CJS）打包成 `gui/lib/core.js` 单文件
+  （无外部/node 依赖，提交生成物，`pnpm build` 确定性重建）；`gui/tsconfig.json` extends
+  `@opencode/plugin/gui-experimental/tsconfig.json`，生成物加 `// @ts-nocheck`。
+- 2.6.x `Session` 无 prompt `pending` API：第四个「宿主排队」只能显示 0（文档说明限制，不假装 n/a 为 0）。
+- 测试：`test/gui-psycho.mjs`（manifest/schema/version、core parity、store/轮询/可见性）、`test/gui-psycho-panel.mjs`、
+  `test/gui-psycho-p4.mjs`；fake `ui.canvas`/服务必须镜像真实 `opencode.d.ts` 字段（至少断言 viewBox 长度/参数形状）。
+  版本一致性：`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION` 必须一致。
+- 过渡期：旧 `src/gui.tsx` / `vite.gui.config.ts` / `test/gui-*.mjs` 用 `@opencode/plugin-legacy`（2.3.0 别名）保持
+  测试到 0.11.0 真机验收；验收后连同 `.cjs` 构建、legacy 别名一并删除。0.11.x 只支持 OpenCode ≥2.6.x。
 
 ## 2.10 看板主从布局
 

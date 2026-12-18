@@ -865,10 +865,11 @@ src/index.ts (server part)  ── ctx.rpc.register(CollabState, { snapshot, esc
                                                  │        （与 collab_locks / collab_list 同一读取层）
         ┌────────────────────────────────────────┴───────────────────────┐
         │                                                                │
-src/gui.tsx (./gui-experimental)                        src/tui.tsx (./tui)
-(ctx.sessions.current().server?.client ?? ctx.client)    ctx.client.rpc(CollabState).snapshot({ session })
-  .rpc(CollabState).snapshot({ session? })               TUI 里画 collab.status 面板 + 侧栏一行摘要
-桌面窗口里画侧栏 + composer pill
+gui/plugin.toml + gui/init.js (./gui-experimental)      src/tui.tsx (./tui)
+OpenCode >=2.6.x Psychoscript：Server.RpcAsync          ctx.client.rpc(CollabState).snapshot({ session })
+  ('collab.state','snapshot',{ session? })                TUI 里画 collab.status 面板 + 侧栏一行摘要
+桌面窗口里画看板 + ui.canvas 关系图 + 六类贡献
+（0.10.x 及更早：src/gui.tsx SolidJS + dist/gui-experimental.cjs，2.6.x 已拒绝 legacy .cjs）
 ```
 
 **契约**（`src/rpc.ts`，一个只读方法、无事件）：
@@ -939,12 +940,13 @@ src/gui.tsx (./gui-experimental)                        src/tui.tsx (./tui)
 
 | 产物 | 出口 | 构建 |
 | --- | --- | --- |
-| `dist/gui-experimental.cjs` | `exports["./gui-experimental"]` | `vite.gui.config.ts`（宿主的 `gui()` preset：编译 Solid JSX、内联动态 `import()`、宿主模块留 external） |
+| `gui/plugin.toml` + `gui/init.js` + `gui/lib/*` | `exports["./gui-experimental"]`（OpenCode ≥2.6.x） | 零构建 Psychoscript JS（`require('@opencode/plugin')` / `@opencode/ui`）；`pnpm build` 先用 `scripts/build-gui-core.mjs` 把 `src/core` 纯逻辑打包为 `gui/lib/core.js`（单文件 CJS，无外部/node 依赖） |
+| `dist/gui-experimental.cjs`（过渡，仅旧测试；**不再导出**） | — | `vite.gui.config.ts`（`@opencode/plugin-legacy` 2.3.0 别名；0.11.0 真机验收后删） |
 | `dist/tui.js` | `exports["./tui"]` | `vite.tui.config.ts`：`generate:'universal'` + `moduleName:'@opentui/solid'`，把 `@opencode/*`、`@opentui/*`、`solid-js` 全部 external |
 
-`pnpm build` = `vp pack`（server）→ GUI → TUI。**任一副产物构建失败都不影响 `dist/index.js`**（server 零依赖、
-工具与注入不变）。宿主侧的 TUI peer（`@opentui/core` / `@opentui/solid` / `solid-js`）由 OpenCode 自己提供，
-本包只在 `peerDependencies` 里声明（optional）。
+`pnpm build` = `vp pack`（server）→ `build-gui-core.mjs` → 旧 GUI（过渡）→ TUI。**任一副产物构建失败都不影响
+`dist/index.js`**（server 零依赖、工具与注入不变）。宿主侧的 TUI peer（`@opentui/core` / `@opentui/solid` /
+`solid-js`）由 OpenCode 自己提供，本包只在 `peerDependencies` 里声明（optional）。
 
 **关闭**：Settings → Extensions → Plugins 里关掉本插件的 GUI 开关；`opencode.json(c)` 里移除插件
 则连 server 一起停。TUI 是宿主自己加载的部件，`cli.json` 里移除 TUI-only 条目或禁用插件即消失。
@@ -1324,6 +1326,43 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 
 **回滚**：`git restore -- src/rpc.ts src/core/snapshot.ts src/core/board.ts src/core/contract.ts src/gui.tsx src/tui.tsx`，
 再删未跟踪文件 `rm src/core/contract-view.ts src/core/age.ts`。
+
+#### 11.11.10 Desktop GUI 迁移到 2.6.x Psychoscript（0.11.0，`12-19-collab-gui-psychoscript`）
+
+**现象**：OpenCode 2.6.4 上 Desktop 的 collab 看板/pill/计数条/命令全部消失。server 工具仍正常（`/api/plugin`
+返回 `features:{server:true,tui:true}`，**没有 gui**），日志 WARN：
+`legacy Electron .cjs GUI bundle is no longer supported; migrate to Psychoscript plugin.toml`。
+不是渲染 bug，是 2.6.x 宿主移除了旧 Electron `.cjs` GUI 格式。
+
+**新格式（contract 1.22，声明来自 `@opencode/plugin@2.6.4` 的 `gui-experimental/`）**：
+
+| 项 | 规则 |
+| --- | --- |
+| 导出 | `package.json` `exports["./gui-experimental"]` **直接指 `gui/plugin.toml`**（不允许双导出） |
+| manifest | `id=collab`、`name`、`version`、`contract="1.22"`、`entry="init.js"`、`capabilities=["server-rpc"]`（`Server.RpcAsync` 需申报） |
+| 入口 | `require('@opencode/plugin').defineWindow((ctx)=>{...})`；UI 用 `require('@opencode/ui')` 的 `ui.*` 节点（无 DOM/CSS/JSX 构建） |
+| 贡献 | `AddPanel` / `AddCommand` / `AddMenuItem('session.panel')` / `AddTitlebarItem` / `AddSlot('session.header')` / `AddComposerPill` |
+| 数据 | `ctx.GetService('Server').RpcAsync('collab.state','snapshot',{session?})`；2.6.4 HTTP 信封是 **请求 `{input}` → 响应 `{output}`**，`unwrapRpc` 同时兼容已解包快照 |
+| 刷新 | `ctx.CreateSignal().Fire()/Version()` 驱动；视图行用 `view.each(items,key,version,build)` 与 `view.Memo(key,version,build)` 保稳定 |
+| 图 | `ui.canvas`：**`viewBox` 是 `[width, height]` 二元组**（不是 SVG 四元组）；所有 `CanvasOp` 坐标要自己平移到视图坐标（world − box.x/box.y），命中测试仍用世界坐标 |
+| 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单 `opened` 应 `state !== 'closed'`（`listed` 也算已打开）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
+| 可见性 | 无 DOM `document.hidden`；订阅 `App.VisibilityChanged`：隐藏 stop、恢复 start（复用单 timer） |
+| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 106）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
+| 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头/看板第四个数「宿主排队」固定 0（旧 `pending.sync()` 无对应 API）；其余三数不变 |
+
+**GUI 模块**（`gui/`）：`init.js`（唯一 store + 六入口 + 探针 toast）；`lib/store.js`（2s 单轮询、单飞、切源 adopt/
+迟到丢弃、隐藏暂停、Dispose/abort 清理、`performAction`）；`lib/panel.js`（看板/契约/决策清单/详情/稳定行）；
+`lib/entries.js`（标题栏/计数条/composer pill）；`lib/graph.js`（`ui.canvas` 关系图 + zoom/pan/命中/折叠/标签 overlay）；
+`lib/actions.js`（四动作：Dialog 确认、无 Dialog 两击回退、toast、刷新）；`lib/interact.js` / `format.js`；
+`lib/core.js`（构建期由 `scripts/gui-core-entry.ts` 打包的 `src/core` 纯逻辑，已提交、`pnpm build` 确定性重建）。
+server/TUI/`src/core/**`/`collab.state` RPC 契约零改动。
+
+**验证**（0.11.0-rc.1）：新测试 `test/gui-psycho.mjs` 73 项（manifest/schema/version、core parity、store/轮询/单飞/
+visibility、RPC 信封）、`test/gui-psycho-panel.mjs` 113 项（渲染树/稳定行/入口/i18n）、`test/gui-psycho-p4.mjs`
+73 项（canvas shapes/平移/缩放命中/折叠/点选/hover、四动作确认/回退/刷新/稳定行）；全量 22 套通过；隔离 HOME
+`opencode serve` 2.6.4 验证 `/api/plugin` `features.gui:true`、`/api/plugin/gui?id=collab` 返回 manifest
+descriptor、日志无 legacy 警告。**发布节奏**：先 `0.11.0-rc.1`（dist-tag `next`）在真机确认视觉/交互后，
+再发 `0.11.0`（`latest`）并删除旧 `src/gui.tsx`/`vite.gui.config.ts`/旧 GUI 测试与 `@opencode/plugin-legacy`。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

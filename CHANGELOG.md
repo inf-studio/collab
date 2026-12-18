@@ -5,6 +5,48 @@
 
 ## [Unreleased]
 
+## [0.11.0-rc.1] - 2026-12-19
+
+> **预发布（dist-tag `next`）**：Desktop GUI 迁移到 OpenCode 2.6.x 的 **Psychoscript 插件格式**。
+> OpenCode 2.6.x 已移除旧 Electron `.cjs` GUI（日志 `legacy Electron .cjs GUI bundle is no longer supported;
+> migrate to Psychoscript plugin.toml`；`/api/plugin` 的 `features` 缺 `gui`），所以 0.10.0 在 2.6.4 上桌面侧栏/入口消失。
+> **0.11.x 只支持 OpenCode ≥2.6.x**；≤2.5 继续用 0.10.x。`latest` 仍指 0.10.0，本版只上 `next`。
+
+### Added
+
+- **Psychoscript GUI 包（`gui/`）**：`./gui-experimental` 导出改为 `gui/plugin.toml`（contract `1.22`，`id=collab`，
+  `entry=init.js`，`capabilities=["server-rpc"]`），不再导出旧 `.cjs`。`gui/init.js` 用 `plugin.defineWindow`
+  装配一个窗口级快照 store + 六个入口（Panel、命令 `collab.open`、`session.panel` `+` 菜单、标题栏 `collab N` pill、
+  `session.header` 计数条、composer pill）。
+- **看板全量迁移**：双栏/窄屏、工作区分组、archived 折叠、spawned、孤儿 locks/handoffs/queue、契约徽标与详情
+  （主线/边界/进度/待办/漂移）、人类决策清单（只读，点行打开对应会话）、选中/折叠跨 2s 轮询保留。
+- **`ui.canvas` 关系图**：`buildGraph` / `layoutGraph` / `zoomBy` / `clampPan` / `viewBoxOf` 复用 `src/core`；
+  `viewBox` 按 1.22 声明传 `[width, height]`，shapes 平移到视图坐标；支持滚轮缩放（0.6–2.5）、拖拽平移、
+  点节点选会话/工作区、悬停高亮、折叠（`+N`）、空白 400ms 双击复位；标签用 pinned overlay。
+- **写操作行**：escalate / freeze / unfreeze / archive 经 `Dialog.PromptAsync/ConfirmAsync` 确认（无 Dialog 时
+  两击 armed 回退），调用 `Server.RpcAsync('collab.state', method, input)`，toast 结果并刷新快照；
+  `snapshot.actions === false` 时隐藏。
+- **数据层**：`Server.RpcAsync` 单 RPC 2s 轮询、单飞、切 routed session/server 立即 adopt + 丢弃迟到响应、
+  `ctx.Disposing`/`task.signal` 清理、`App.VisibilityChanged` 隐藏停轮询/恢复单 timer 重启；兼容 2.6.4 的
+  `{input}` 请求 → `{output}` 响应信封与已解包快照。
+- **i18n**：`gui/locales/en.json` + `zh.json`（各 106 key，覆盖旧 GUI 文案）；切换语言时动作行、契约行、关系图
+  memo 按 locale version 重建。
+- **构建/类型**：`scripts/gui-core-entry.ts` + `scripts/build-gui-core.mjs` 用 Vite lib 模式把 `src/core` 纯模块
+  打为单文件 CJS `gui/lib/core.js`（生成物提交，`pnpm build` 确定性重建）；`gui/tsconfig.json` 继承
+  `@opencode/plugin/gui-experimental/tsconfig.json`；`@opencode/plugin` devDependency 2.3.0 → 2.6.4。
+- **稳定行**：`ui.each` 的 key/version 按行字段 + 本地标志 + locale 生成；轮询成员/字段不变时不重建。
+- **测试**：新增 `test/gui-psycho.mjs`（73 项，含 manifest/schema/version、core parity、store/轮询/可见性）、
+  `test/gui-psycho-panel.mjs`（113 项）、`test/gui-psycho-p4.mjs`（73 项）；全量 22 套。
+
+### Changed
+
+- 旧 SolidJS GUI（`src/gui.tsx` / `vite.gui.config.ts` / `test/gui-entry.mjs` / `test/gui-panel.mjs`）暂保留并以
+  `@opencode/plugin-legacy`（2.3.0 别名）维持过渡期测试，**待 0.11.0 真机验收后删除**（届时移除 legacy 别名与
+  `.cjs` 构建）。`src/core/**`、server 29 工具、TUI、`collab.state` RPC 契约均未改。
+- 已知限制：OpenCode 2.6.x `Session` 不再暴露 prompt `pending` 数据，会话头/看板第四个数「宿主排队」按 0 显示
+  （旧 GUI 的 `pending.sync()` 已无对应 API）；其余三个数口径不变。
+
+
 ## [0.10.0] - 2026-11-29
 
 > **正式版**：`0.10.0-rc.1` → `rc.4` 一路验证后转正，`latest` 从 `0.9.6` 切到本版。

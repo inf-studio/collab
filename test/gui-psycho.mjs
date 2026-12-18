@@ -108,6 +108,15 @@ console.log('\n1. manifest / package wiring');
     /^\^?2\.6\./.test(String(pkg.devDependencies?.['@opencode/plugin'] || '')),
     String(pkg.devDependencies?.['@opencode/plugin'] || '')
   );
+  const pkgVersion = String(pkg.version || '');
+  const constantsVersion = /PLUGIN_VERSION\s*=\s*'([^']+)'/.exec(
+    readFileSync(resolve(ROOT, 'src/constants.ts'), 'utf8')
+  )?.[1];
+  expect(
+    'package.json version matches manifest/init/constants PLUGIN_VERSION',
+    pkgVersion === manifest.version && pkgVersion === initVersion && pkgVersion === constantsVersion,
+    JSON.stringify({ package: pkgVersion, manifest: manifest.version, init: initVersion, constants: constantsVersion })
+  );
 }
 
 /* ------------------------------------------------------------ 2. core bundle + parity */
