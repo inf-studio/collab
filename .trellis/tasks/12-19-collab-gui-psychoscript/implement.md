@@ -101,8 +101,26 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
       提交 `eabed45`；tag `v0.11.0-rc.1`；CI **50385724339 success**；确认 `next: 0.11.0-rc.1`、`latest` 仍 `0.10.0`；
       Linux 安装（`collab:active:v0.11.0-rc.1`，`features: {server:true,tui:true,gui:true}`）+ mac 安装
       （Desktop 2.6.4，新 CLI 路径 `rune-opencode.stable/cli/2.6.4-x64-72bb85f450cf/opencode-cli`，cache + 配置已装 rc.1，待重启）。
-- [ ] 用户在 mac/Desktop 2.6.4 真机确认：看板/图表/入口/操作/中文文案/滚动稳定（并确认真实 Psychoscript 执行时
-      `ui.canvas`/Dialog/Layout/Visibility 行为与隔离桩一致）。
+- [x] 0.11.0-rc.1 真机反馈复修（用户截图确认）：① 看板列表溢出覆盖 footer 且无法滚动；② 关系图固定 320×180、
+      overlay 标签 10pt 未随画布缩放导致节点内只显示约 2 个字（工作区/全局 6 节点同样过小）；③ 用户决策：2.6.x 无
+      pending API 时第四数诚实显示 `n/a` 而非假 0。修复提交 `aa00fda`：
+      `panel.js` 根列去掉 `scrollY`（固定头尾），`split` `align:"stretch", minH:0, grow:1, shrink:true`，侧栏与详情
+      `h:"full", minH:0, shrink:true, scrollY:true`（窄屏侧栏 `w:"full"`），footer 保持根的直接子元素；
+      `graph.js` 新增 `canvasSizeOf(props)`（`PanelProps.width` 推导，宽屏扣 320 侧栏+12 间距、root pad 20，
+      180–560 点、16:9；900→548×308、720→368×207、≥1280→560×315、移动 400→380×214），标签字号 ≈
+      `9×min(scaleX,scaleY)`（下限 4）、pin 高度随字号、中心对齐 `p.x - GRAPH_BADGE_W/2`，尺寸进 graph/detail memo
+      version 并经 `slots.version(session, props)` 重建；画布容器改居中 `ui.row`；
+      `entries.js` 无 `pending.list` 返回 `null` → `header.na = n/a`（en/zh 各 107 key），确有列表仍显真实数字；
+      版本 bump `0.11.0-rc.2`（package/toml/init/constants/旧 gui），README/CHANGELOG/docs/spec 同步。
+- [x] rc.2 独立复核（`trellis-check`）**PASS**（无必改项；仅文档 key 数 106→107 已修 + 非阻塞 nit）。
+      门禁：`pnpm test` 22 套全绿（`gui-psycho` 74 / `gui-psycho-panel` 123 / `gui-psycho-p4` 81 + 旧 18 套）；
+      `pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs` 全过；`gui/lib/core.js` md5 未变
+      （`354e70045307b16823fcfb23f44547ca`）；新增布局/响应式画布/标签缩放/尺寸 memo/n-a 回归测试。
+- [x] 发布 `v0.11.0-rc.2`：提交 `aa00fda`，CI **50390259777 success**；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.2`；
+      Linux 安装并 reload（`collab:active:v0.11.0-rc.2`，`features:{server:true,tui:true,gui:true}`）；mac 2.6.4
+      CLI `plugin add` + 配置更新，cache 有 `collab@0.11.0-rc.2`（package 与 `gui/plugin.toml` 均 rc.2），待重启 Desktop。
+- [ ] 用户在 mac/Desktop 2.6.4 重启后真机确认：① 列表可滚动、footer 不重叠；② 关系图自适应放大、标签可读；
+      ③ 会话头第四项显示 `宿主排队 n/a`；以及入口/操作/中文文案/滚动稳定。
 - [ ] 用户确认后：删除 `src/gui.tsx`、`vite.gui.config.ts`、旧 GUI 测试（`test/gui-entry.mjs`/
       `test/gui-panel.mjs` 及不再用的 Solid 依赖清理）、`@opencode/plugin-legacy`/tsconfig paths；更新 spec/README/docs；
       bump `0.11.0`；门禁 → tag `v0.11.0` → CI → `latest` 切换 → Linux/mac 安装。

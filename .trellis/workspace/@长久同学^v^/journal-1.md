@@ -89,3 +89,21 @@
 - Linux：`collab:active:v0.11.0-rc.1`（features server/tui/gui 全 true）。mac：Desktop 2.6.4（新 CLI `rune-opencode.stable/cli/2.6.4-x64-72bb85f450cf`），
   rc.1 已装 cache + 配置，**待重启**；待用户真机确认后发 `0.11.0` 正式版并删旧 GUI。
 - 已知限制：2.6.x Session 无 pending API → 第四个「宿主排队」显示 0；`ui.canvas` 指标签 overlay 的实际像素对齐需真机确认。
+
+## 2026-12-19 · 0.11.0-rc.2（真机复修：看板滚动 / 关系图响应式 / 宿主排队 n/a）
+
+- 真机反馈（mac Desktop 2.6.4 截图）：① 协作面板左侧列表内容溢出覆盖底部 `更新于 … · 只读` 且滚轮滚不动；
+  ② 关系图画布固定 320×180 在宽面板里很小，overlay 标签 10pt 未随 viewBox 缩放、节点里只剩 2 个字（全局 6 节点同样过小）；
+  ③ 用户决策：2.6.x 无 prompt pending API 时第四数显示 `n/a`，不再伪造 0。
+- 根因：`panel` 根 `scrollY` 与 `split` 行 `grow:1 + align:"start"` 组合让侧栏无受限高度（自身 `scrollY` 失效、溢出压住 footer，
+  根又认为无滚动溢出）；图标签是画布点 overlay，不会随 `viewBox` 缩放，固定 10pt 塞不进 0.5× 节点框。
+- 修复（提交 `aa00fda`，16 文件）：`panel.js` 根列去 `scrollY`、`split` `align:"stretch"+minH:0+grow:1+shrink:true`、
+  侧栏/详情 `h:"full"+minH:0+shrink:true+scrollY`（窄屏侧栏 `w:"full"`）、footer 固定为根子元素；
+  `graph.js` `canvasSizeOf(props)` 180–560pt/16:9（900→548×308、720→368×207、≥1280→560×315、mobile 400→380×214），
+  标签字号 `9×min(scaleX,scaleY)`（≥4）+ pin 高度按字号，尺寸进 graph/detail memo version 并透传 `props`；
+  `entries.js hostPendingCount` 无 `pending.list` → `null` → `header.na = n/a`（en/zh 各 107 key）；版本一致 bump `0.11.0-rc.2`。
+- 独立复核（`trellis-check`）**PASS**；测试：`pnpm test` 22 套全绿（gui-psycho 74 / panel 123 / p4 81 + 旧 18 套），
+  `pnpm typecheck`、`tsc --noEmit -p gui`、`check-skill` 通过；`gui/lib/core.js` md5 未变（`354e70045307b16823fcfb23f44547ca`）。
+- 发布：tag `v0.11.0-rc.2`，CI `50390259777` success；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.2`。
+- 安装：Linux `collab:active:v0.11.0-rc.2`（features 全 true）；mac 2.6.4（CLI `rune-opencode.stable/cli/2.6.4-x64-72bb85f450cf`）
+  rc.2 已装 cache + 配置，**待重启 Desktop** 验收；通过后发 `0.11.0` 正式版并删旧 GUI。
