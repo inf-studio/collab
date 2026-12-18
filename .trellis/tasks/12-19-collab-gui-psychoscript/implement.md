@@ -119,8 +119,25 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
 - [x] 发布 `v0.11.0-rc.2`：提交 `aa00fda`，CI **50390259777 success**；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.2`；
       Linux 安装并 reload（`collab:active:v0.11.0-rc.2`，`features:{server:true,tui:true,gui:true}`）；mac 2.6.4
       CLI `plugin add` + 配置更新，cache 有 `collab@0.11.0-rc.2`（package 与 `gui/plugin.toml` 均 rc.2），待重启 Desktop。
-- [ ] 用户在 mac/Desktop 2.6.4 重启后真机确认：① 列表可滚动、footer 不重叠；② 关系图自适应放大、标签可读；
-      ③ 会话头第四项显示 `宿主排队 n/a`；以及入口/操作/中文文案/滚动稳定。
+- [x] rc.2 真机确认（mac Desktop 2.6.4）：① 看板列表可滚动、footer 不再重叠；③ 会话头第四项显示 `宿主排队 n/a`
+      均通过；仅剩关系图在**滚轮缩放/拖拽平移后**的裁切问题（用户两张截图）。
+- [x] rc.3 真机复修（关系图裁切/复位/tooltip）：根因是 2.6.4 `ui.canvas` 默认不裁切 `shapes`（节点框/连线会画到
+      画布外），而 overlay 子节点（`graph-label:*`）会被宿主裁切 → 缩放/平移后画布外节点变成「空框无字」且图形
+      越出画布边框（旧 SVG 天然裁切）。修复提交 `dc102cc`：`graph.js` canvas 加 `clip: 6`（与 `radius: 6` 一致）；
+      新增 `resetView()` 清理 zoom/pan/press/drag/dragging/lastBlankClick，`zoom!==1 || pan!=={0,0}` 时在图例行
+      (`graph-legend-row`，保留 `graph-legend` key) 追加 `graph-reset` 按钮（`t('graph.reset')`），空白双击复用；
+      节点 label tooltip 改为完整标题（session `node.label || node.id`，workspace `node.label || panel.global`），
+      截断规则 `GRAPH_LABEL_MAX` 不变；locales en/zh 各 108 key；版本 bump `0.11.0-rc.3`（5 处），
+      CHANGELOG/README/docs/spec 同步；`test/gui-psycho-p4.mjs` +8 项（共 89 项）。
+- [x] rc.3 独立复核（`trellis-check`）**PASS with nits**（无必改项；仅注释 rc.3→rc.2 已修）。门禁：`pnpm test` 22 套
+      全绿（`gui-psycho` 74 / `gui-psycho-panel` 123 / `gui-psycho-p4` 89 + 旧 18 套）；`pnpm typecheck`、
+      `npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、`git diff --check` 全过；`gui/lib/core.js` md5 未变
+      （`354e70045307b16823fcfb23f44547ca`）。
+- [x] 发布 `v0.11.0-rc.3`：提交 `dc102cc`，CI **50402379936 success**；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.3`；
+      Linux 安装并 reload（`collab:active:v0.11.0-rc.3`，`features:{server:true,tui:true,gui:true}`）；mac 2.6.4
+      CLI `plugin add` + 配置更新，cache 有 `collab@0.11.0-rc.3`（package 与 `gui/plugin.toml` 均 rc.3），待重启 Desktop。
+- [ ] 用户在 mac/Desktop 2.6.4 重启后真机确认：关系图缩放/拖拽后图形不越界、不出现空框节点、标签与节点框
+      裁切一致，出现「复位视图」按钮可恢复 1×/居中，hover 节点显示完整标题；以及入口/操作/中文文案/滚动稳定。
 - [ ] 用户确认后：删除 `src/gui.tsx`、`vite.gui.config.ts`、旧 GUI 测试（`test/gui-entry.mjs`/
       `test/gui-panel.mjs` 及不再用的 Solid 依赖清理）、`@opencode/plugin-legacy`/tsconfig paths；更新 spec/README/docs；
       bump `0.11.0`；门禁 → tag `v0.11.0` → CI → `latest` 切换 → Linux/mac 安装。

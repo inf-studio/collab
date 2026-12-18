@@ -107,3 +107,19 @@
 - 发布：tag `v0.11.0-rc.2`，CI `50390259777` success；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.2`。
 - 安装：Linux `collab:active:v0.11.0-rc.2`（features 全 true）；mac 2.6.4（CLI `rune-opencode.stable/cli/2.6.4-x64-72bb85f450cf`）
   rc.2 已装 cache + 配置，**待重启 Desktop** 验收；通过后发 `0.11.0` 正式版并删旧 GUI。
+
+## 2026-12-19 · 0.11.0-rc.3（关系图缩放/平移后空框 + 越界：clip / 复位按钮 / tooltip）
+
+- rc.2 真机复验：看板滚动/footer、宿主排队 `n/a` 已通过；只剩关系图异常。两张用户截图显示关系图在滚轮缩放
+  约 2× + 平移后，画布外的节点框/连线仍绘制在面板底色上（越界），而节点文字被宿主裁掉 → 出现「空框无字」节点。
+- 根因：2.6.4 `ui.canvas` 默认不裁切 `shapes`，但 overlay 子节点（`graph-label:*`）按画布裁切；旧 SVG 自动裁切，
+  迁移后丢失。滚轮缩放后只有双击空白处复位，不明显。
+- 修复（提交 `dc102cc`，14 文件）：`graph.js` canvas 加 `clip: 6`；`resetView()` 统一清 zoom/pan/press/drag/
+  lastBlankClick/dragging，图例行加 `graph-reset` 按钮（`graph.reset`，缩放/平移时显示，复位后消失），空白双击复用；
+  节点 tooltip 改完整标题；locales en/zh 各 108 key；版本 5 处 bump `0.11.0-rc.3`；CHANGELOG/README/docs/spec 同步；
+  `test/gui-psycho-p4.mjs` +8 项（共 89 项）。
+- 独立复核（`trellis-check`）**PASS with nits**；门禁：`pnpm test` 22 套全绿（gui-psycho 74 / panel 123 / p4 89 +
+  旧 18 套），`pnpm typecheck`、`tsc --noEmit -p gui`、`check-skill`、`git diff --check` 通过；`core.js` md5 未变。
+- 发布：tag `v0.11.0-rc.3`，CI `50402379936` success；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.3`。
+- 安装：Linux `collab:active:v0.11.0-rc.3`（features 全 true）；mac 2.6.4 rc.3 已装 cache + 配置，**待重启 Desktop**
+  复验；通过后发 `0.11.0` 正式版并删旧 GUI。
