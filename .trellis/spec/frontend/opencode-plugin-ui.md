@@ -176,6 +176,15 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 - `ui.canvas` 子 overlay（pinned label）坐标在**画布点**而非视图坐标：字号与 pin 框高度必须按
   `min(scaleX, scaleY)` 随画布尺寸缩放（旧 640×360 里 font-size 9 → `size ≈ 9×scale`），否则固定 10pt 在
   小节点里被截成约 2 个字；画布尺寸由 `PanelProps.width` 推导，并把 `w/h` 纳入 graph/detail memo version。
+- **`ui.canvas` 默认不裁切 `shapes`**，但宿主会裁切 overlay 子节点（旧 SVG 两者都会裁切）：必须声明
+  `clip: 6`（与 `radius: 6` 一致的圆角裁切，`UiCanvasProps.clip?: boolean | number`），否则缩放/平移后形状
+  溢出画布、画布外节点只剩空框且标签消失。另需显式复位入口：`zoom !== 1` 或 `pan` 非 `{0,0}` 时在图例行
+  显示 `graph-reset` 按钮（`graph.reset`），点击恢复 1×/居中、清理 `press/drag/lastBlankClick` 并 `emit()`，
+  回到初始视图后隐藏；节点 overlay 的 `help` 用完整可读标题（会话 `title || id`，工作区 `baseName || global`），
+  不要只给 `ses_…`/路径 id；`GRAPH_LABEL_MAX` 截断不变。
+- `ui.canvas` 交互状态（zoom/pan/collapsed/hovered）与 `slots.version(session, props)`：画布 `clip`、
+  zoom/pan 变化都要进 graph memo version；`test/gui-psycho-p4.mjs` 断言 `clip === radius`、复位按钮出现/
+  生效/消失、shapes 与 label pin 重新居中。
 - 测试：`test/gui-psycho.mjs`（manifest/schema/version、core parity、store/轮询/可见性）、`test/gui-psycho-panel.mjs`、
   `test/gui-psycho-p4.mjs`；fake `ui.canvas`/服务必须镜像真实 `opencode.d.ts` 字段（至少断言 viewBox 长度/参数形状）。
   版本一致性：`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION` 必须一致。

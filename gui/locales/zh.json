@@ -80,6 +80,7 @@
   "graph.empty": "没有可画的关系。",
   "graph.legend": "{{level}} · 点节点选中 · ▸/▾ 折叠一跳 · 最多 {{max}} 个节点",
   "graph.hint": "滚轮缩放 · 拖拽平移 · 双击复位",
+  "graph.reset": "复位视图",
   "graph.truncated": "另有 {{count}} 个节点未显示",
   "graph.level.global": "全局",
   "graph.level.workspace": "工作区",

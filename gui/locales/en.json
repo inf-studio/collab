@@ -80,6 +80,7 @@
   "graph.empty": "No relations to draw.",
   "graph.legend": "{{level}} · click a node to select it · ▸/▾ folds one hop · at most {{max}} nodes",
   "graph.hint": "wheel zooms · drag pans · double-click resets",
+  "graph.reset": "Reset view",
   "graph.truncated": "{{count}} more node(s) not shown",
   "graph.level.global": "global",
   "graph.level.workspace": "workspace",

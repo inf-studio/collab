@@ -241,6 +241,17 @@ function createGraphState(ctx, deps) {
     emit();
   }
 
+  /** Resets zoom/pan (and any in-flight gesture) to the home view. */
+  function resetView() {
+    localState.zoom = 1;
+    localState.pan = { x: 0, y: 0 };
+    localState.press = null;
+    localState.drag = null;
+    localState.dragging = false;
+    localState.lastBlankClick = null;
+    emit();
+  }
+
   /** @param {string} id */
   function toggleCollapsed(id) {
     if (localState.collapsed.has(id)) localState.collapsed.delete(id);
@@ -464,12 +475,7 @@ function createGraphState(ctx, deps) {
           Math.abs(nx - last.nx) <= DOUBLE_CLICK_DIST &&
           Math.abs(ny - last.ny) <= DOUBLE_CLICK_DIST
         ) {
-          localState.lastBlankClick = null;
-          if (localState.zoom !== 1 || localState.pan.x !== 0 || localState.pan.y !== 0) {
-            localState.zoom = 1;
-            localState.pan = { x: 0, y: 0 };
-          }
-          emit();
+          resetView();
           return;
         }
         localState.lastBlankClick = { at: now, nx, ny };
@@ -618,7 +624,10 @@ function createGraphState(ctx, deps) {
             justify: 'center',
             role: 'button',
             cursor: 'pointer',
-            help: node.id,
+            help:
+              node.kind === 'workspace'
+                ? node.label || t('panel.global')
+                : node.label || node.id,
             onPress: () => pickNode(nodeRef),
             onHover: event => {
               const entered = !event || event.entered !== false;
@@ -660,6 +669,9 @@ function createGraphState(ctx, deps) {
         border: 'border-weak',
         borderWidth: 1,
         radius: 6,
+        // 2.6.4 `ui.canvas` does not clip `shapes` by default; a corner-radius
+        // clip keeps both shapes and overlay children inside the canvas box.
+        clip: 6,
         cursor: localState.dragging ? 'grabbing' : 'default',
         label: t('graph.title'),
         onScroll,
@@ -687,7 +699,10 @@ function createGraphState(ctx, deps) {
         })
       );
     }
-    parts.push(
+    const atHome =
+      localState.zoom === 1 && localState.pan.x === 0 && localState.pan.y === 0;
+    /** @type {any[]} */
+    const legendChildren = [
       ui.text(
         `${t('graph.legend', {
           max: core.GRAPH_NODE_LIMIT,
@@ -699,8 +714,27 @@ function createGraphState(ctx, deps) {
           color: 'text-weak',
           noWrap: true,
           truncate: true,
+          grow: 1,
+          minW: 0,
           help: t('graph.hint')
         }
+      )
+    ];
+    if (!atHome) {
+      legendChildren.push(
+        ui.button({
+          key: 'graph-reset',
+          text: t('graph.reset'),
+          variant: 'neutral',
+          size: 'small',
+          onPress: resetView
+        })
+      );
+    }
+    parts.push(
+      ui.row(
+        { key: 'graph-legend-row', w: 'full', gap: 6, align: 'center', minW: 0 },
+        legendChildren
       )
     );
     return ui.col({ key: 'slot-graph', gap: 4, minW: 0 }, parts);

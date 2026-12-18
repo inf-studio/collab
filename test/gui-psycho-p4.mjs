@@ -524,6 +524,103 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     );
   }
 
+  // --- rc.3: canvas clipping, reset button, full-title tooltips.
+  {
+    const l0Env = makeGraphEnv();
+    const l0Node = renderGraph(l0Env, undefined);
+    const l0Canvas = canvasOf(l0Node);
+    expect(
+      'canvas props include a corner-radius clip matching radius (clip: 6 === radius: 6)',
+      l0Canvas.props.clip === 6 && l0Canvas.props.radius === 6,
+      json({ clip: l0Canvas.props.clip, radius: l0Canvas.props.radius })
+    );
+    const wsLabel = l0Canvas.children.find(
+      child => child.props?.key === 'graph-label:/data/project/alpha'
+    );
+    expect(
+      'workspace label tooltip shows the readable label, not the path id',
+      wsLabel && wsLabel.props.help === 'alpha',
+      json(wsLabel?.props?.help)
+    );
+
+    const env = makeGraphEnv();
+    env.state.pickSession('ses_alpha');
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    const homeNode = renderGraph(env, session);
+    const homeCanvas = canvasOf(homeNode);
+    const homeLabel = homeCanvas.children.find(
+      child => child.props?.key === 'graph-label:ses_alpha'
+    );
+    expect(
+      'session label tooltip shows the full title, not the session id',
+      homeLabel && homeLabel.props.help === 'Alpha 主线',
+      json(homeLabel?.props?.help)
+    );
+    expect(
+      'reset button is absent at the home view (1×, pan 0,0)',
+      !findByKey(homeNode, 'graph-reset')
+    );
+
+    // wheel zoom → reset button appears → press → home view restored.
+    homeCanvas.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.5, ny: 0.5 });
+    const zoomedNode = renderGraph(env, session);
+    const resetBtn = findByKey(zoomedNode, 'graph-reset');
+    expect(
+      'wheel zoom reveals a clickable graph-reset button with the localized label',
+      resetBtn &&
+        resetBtn.type === 'button' &&
+        resetBtn.props.text === 'Reset view' &&
+        typeof resetBtn.props.onPress === 'function',
+      json(resetBtn?.props)
+    );
+    press(resetBtn);
+    const resetNode = renderGraph(env, session);
+    const resetCanvas = canvasOf(resetNode);
+    const resetLabel = resetCanvas.children.find(
+      child => child.props?.key === 'graph-label:ses_alpha'
+    );
+    expect(
+      'pressing graph-reset returns to 1×/pan 0, viewBox [640,360], hides the button and re-centers shapes/labels',
+      env.graph.zoom === 1 &&
+        env.graph.pan.x === 0 &&
+        env.graph.pan.y === 0 &&
+        json(resetCanvas.props.viewBox) === json([640, 360]) &&
+        !findByKey(resetNode, 'graph-reset') &&
+        json(resetCanvas.props.shapes) === json(homeCanvas.props.shapes) &&
+        resetLabel &&
+        json(resetLabel.props.pin) === json(homeLabel.props.pin),
+      json({
+        zoom: env.graph.zoom,
+        pan: env.graph.pan,
+        viewBox: resetCanvas.props.viewBox,
+        resetButton: Boolean(findByKey(resetNode, 'graph-reset'))
+      })
+    );
+
+    // drag pan → reset button appears → press → home view restored.
+    resetCanvas.props.onPointerDown({ kind: 'pointer-down', button: 'left', nx: 0.02, ny: 0.98 });
+    resetCanvas.props.onPointerMove({ kind: 'pointer-move', nx: 0.4, ny: 0.98, buttons: 1 });
+    resetCanvas.props.onPointerUp({ kind: 'pointer-up', nx: 0.4, ny: 0.98 });
+    const pannedNode = renderGraph(env, session);
+    const panResetBtn = findByKey(pannedNode, 'graph-reset');
+    expect(
+      'dragging the canvas also reveals the reset button',
+      Boolean(panResetBtn) && env.graph.pan.x !== 0,
+      json({ pan: env.graph.pan })
+    );
+    press(panResetBtn);
+    const pannedResetNode = renderGraph(env, session);
+    expect(
+      'the reset button after a drag restores pan {0,0} and 1× and disappears again',
+      env.graph.zoom === 1 &&
+        env.graph.pan.x === 0 &&
+        env.graph.pan.y === 0 &&
+        json(canvasOf(pannedResetNode).props.viewBox) === json([640, 360]) &&
+        !findByKey(pannedResetNode, 'graph-reset'),
+      json({ pan: env.graph.pan })
+    );
+  }
+
   // --- click selection (session + workspace), zoomed hit test.
   {
     const env = makeGraphEnv();

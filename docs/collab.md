@@ -1347,9 +1347,10 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 | 图 | `ui.canvas`：**`viewBox` 是 `[width, height]` 二元组**（不是 SVG 四元组）；所有 `CanvasOp` 坐标要自己平移到视图坐标（world − box.x/box.y），命中测试仍用世界坐标 |
 | 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单 `opened` 应 `state !== 'closed'`（`listed` 也算已打开）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
 | 可见性 | 无 DOM `document.hidden`；订阅 `App.VisibilityChanged`：隐藏 stop、恢复 start（复用单 timer） |
-| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 107）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
+| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 108）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
 | 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头第四个数「宿主排队」显示 **`n/a`**（`header.na`，不再假 0；若宿主真有 `pending.list` 仍显示真实数字） |
 | 真机反馈（rc.2） | ① 看板：根列不滚动，`split` `align:"stretch"` + 侧栏/详情 `h:"full", minH:0` 各自有界滚动，footer 固定在底部不重叠；② 关系图：`canvasSizeOf(PanelProps.width)` 响应式（180–560 点、16:9），overlay 标签字号/高度随 `min(scaleX,scaleY)` 缩放；尺寸进 memo version；③ 宿主排队无 API 时显示 `n/a` |
+| 真机反馈（rc.3） | ① `ui.canvas` 默认**不裁切 `shapes`**（overlay 子节点会被宿主裁切）：声明 `clip: 6`（与 `radius: 6` 一致）把形状与 children 限制在画布圆角内，修复缩放/平移后空节点 + 图形越界；② `zoom≠1` 或 `pan≠{0,0}` 时图例行显示 `graph-reset` 按钮，恢复 1×/居中并清理按压/拖拽/双击状态；③ 节点 overlay 标签 `help` 用完整标题（会话 `title || id`、工作区 `baseName || 全局`），`GRAPH_LABEL_MAX` 截断不变 |
 
 **GUI 模块**（`gui/`）：`init.js`（唯一 store + 六入口 + 探针 toast）；`lib/store.js`（2s 单轮询、单飞、切源 adopt/
 迟到丢弃、隐藏暂停、Dispose/abort 清理、`performAction`）；`lib/panel.js`（看板/契约/决策清单/详情/稳定行）；
@@ -1372,6 +1373,12 @@ descriptor、日志无 legacy 警告。**发布节奏**：先 `0.11.0-rc.1`（di
 `graph.js` 新增 `canvasSizeOf(props)`（`900→548×308`、`720→368×207`、`≥1280→560×315`、移动 400→380×214），
 标签字号 ≈ `9×min(scaleX,scaleY)` 并随 pin 高度调整，尺寸进 graph/detail memo version；
 `entries.js hostPendingCount` 无 `pending.list` 返回 `null` → `header.na = n/a`（en/zh 同 key）。
+
+**rc.3 真机反馈修复**：mac Desktop 2.6.4 验收看到滚轮缩放/平移后两个节点只剩空框 + 折叠箭头、图形画到画布外。
+根因：2.6.4 `ui.canvas` 默认不裁切 `shapes`，但其 overlay 子节点被宿主裁切，旧 SVG 两者都会裁切。
+修复：`graph.js` 画布加 `clip: 6`（与 `radius: 6` 一致）；`zoom≠1` 或 `pan≠{0,0}` 时图例行显示 `graph-reset`
+按钮（`graph.reset` = `Reset view` / `复位视图`），点击恢复 1×/居中并清理 `press/drag/lastBlankClick`；
+overlay 标签 `help` 改为完整标题（会话 `title || id`、工作区 `baseName || 全局`）；en/zh 各 108 key。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 
