@@ -73,6 +73,25 @@ function freezeTitle(frozen) {
 }
 
 /**
+ * The active locale id; included in every memo version so a language switch
+ * rebuilds cached rows instead of leaving them in the previous language.
+ * @param {any} ctx
+ * @returns {string}
+ */
+function localeKey(ctx) {
+  try {
+    const i18n = ctx.GetService('I18n');
+    if (i18n && typeof i18n.Locale === 'function') {
+      const info = i18n.Locale();
+      if (info && info.id) return String(info.id);
+    }
+  } catch {
+    /* a host without I18n: the fallback t(key) is locale-independent */
+  }
+  return '';
+}
+
+/**
  * Stable memo version for a row: a JSON serialization of exactly the values
  * the row renders. Equal values → equal string; any rendered field changing →
  * a new string. Arrays keep the order the caller wrote them in.
@@ -90,5 +109,6 @@ module.exports = {
   shortSid,
   workspaceLabel,
   freezeTitle,
+  localeKey,
   versionOf
 };

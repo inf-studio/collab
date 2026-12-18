@@ -125,11 +125,11 @@ function openPanelOrProbe(ctx, deps, sessionId) {
       return;
     }
     const layout = ctx.GetService('Layout');
-    layout.OpenPanel(panelId, undefined);
+    layout.OpenPanel(panelId, { instance: panelId });
     return;
   }
   const layout = ctx.GetService('Layout');
-  layout.OpenPanel(panelId, { sessionId: String(sessionId) });
+  layout.OpenPanel(panelId, { sessionId: String(sessionId), instance: panelId });
 }
 
 /**

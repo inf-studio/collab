@@ -110,7 +110,7 @@ module.exports = plugin.defineWindow((ctx) => {
     opened: sessionId => {
       try {
         const stateValue = ctx.GetService('Layout').PanelState(PANEL_ID, sessionId);
-        return stateValue === 'selected' || stateValue === 'visible';
+        return stateValue !== 'closed';
       } catch {
         return false;
       }

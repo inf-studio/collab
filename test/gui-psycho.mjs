@@ -14,6 +14,7 @@ import {
   ROOT,
   createFakeCtx,
   createFakeClock,
+  createFakeSignal,
   createLoader,
   deferred,
   emptySnapshot,
@@ -604,6 +605,80 @@ const { POLL_MS, RPC_ID, createSnapshotStore, describeError, sourceFor } = store
       String(describeError(`boom\n${'x'.repeat(400)}`).length)
     );
     store.dispose();
+  }
+
+  /* c2. window visibility pauses/resumes the single poller */
+  {
+    const clock = createFakeClock();
+    const visibility = createFakeSignal();
+    const ctx = createFakeCtx({
+      session: A,
+      list: [A],
+      services: {
+        App: { Version: '2.6.4', Platform: 'linux', VisibilityChanged: visibility.signal }
+      },
+      rpc: async () => okResponse(emptySnapshot({ at: 7 }))
+    });
+    const store = createSnapshotStore(ctx.ctx, {
+      setInterval: clock.setInterval,
+      clearInterval: clock.clearInterval
+    });
+    store.start();
+    await flush();
+    const started = ctx.rpcCalls.length;
+    expect(
+      'visibility: the window starts visible and polls (one timer)',
+      started === 1 && store.polling && clock.active() === 1,
+      json({ calls: started, timers: clock.active() })
+    );
+    visibility.fire(false);
+    expect(
+      'VisibilityChanged(false) stops the poller (no timer left)',
+      !store.polling && clock.active() === 0,
+      json({ polling: store.polling, timers: clock.active() })
+    );
+    clock.advance(POLL_MS * 3);
+    await flush();
+    expect(
+      'a hidden window sends no tick',
+      ctx.rpcCalls.length === started && ctx.rpcCalls.length === started,
+      `${ctx.rpcCalls.length} calls`
+    );
+    visibility.fire(true);
+    await flush();
+    expect(
+      'VisibilityChanged(true) restarts the one poller and reloads immediately',
+      store.polling && clock.active() === 1 && ctx.rpcCalls.length === started + 1,
+      json({ polling: store.polling, timers: clock.active(), calls: ctx.rpcCalls.length })
+    );
+    visibility.fire(true);
+    await flush();
+    expect(
+      'a duplicate visible event adds no second timer or request',
+      store.polling && clock.active() === 1 && ctx.rpcCalls.length === started + 1,
+      json({ timers: clock.active(), calls: ctx.rpcCalls.length })
+    );
+    clock.advance(POLL_MS);
+    await flush();
+    expect(
+      'after resuming, the 2 s cadence continues',
+      ctx.rpcCalls.length === started + 2,
+      `${ctx.rpcCalls.length} calls`
+    );
+    store.dispose();
+    expect(
+      'dispose disconnects VisibilityChanged too (no listener, no timer)',
+      visibility.count() === 0 && clock.active() === 0,
+      json({ listeners: visibility.count(), timers: clock.active() })
+    );
+    visibility.fire(false);
+    visibility.fire(true);
+    await flush();
+    expect(
+      'a disposed store ignores late visibility events',
+      !store.polling && clock.active() === 0,
+      json({ polling: store.polling, timers: clock.active() })
+    );
   }
 
   /* d. dispose / abort / empty session list */

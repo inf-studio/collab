@@ -67,24 +67,8 @@ function routedId(ctx) {
   }
 }
 
-/**
- * The active locale id; included in every memo version so a language switch
- * rebuilds cached rows instead of leaving them in the previous language.
- * @param {any} ctx
- * @returns {string}
- */
-function localeKey(ctx) {
-  try {
-    const i18n = ctx.GetService('I18n');
-    if (i18n && typeof i18n.Locale === 'function') {
-      const info = i18n.Locale();
-      if (info && info.id) return String(info.id);
-    }
-  } catch {
-    /* a host without I18n: the fallback t(key) is locale-independent */
-  }
-  return '';
-}
+/** The active locale id (shared with graph/actions/format). */
+const localeKey = fmt.localeKey;
 
 /**
  * @param {any} props
@@ -943,14 +927,15 @@ function detailHeaderNode(session, current, deps) {
  * from `core.contractRows`; no contract → nothing rendered at all.
  * @param {any} contract
  * @param {(key: string, args?: Record<string, any>) => string} t
+ * @param {string} locale
  */
-function contractSection(contract, t) {
+function contractSection(contract, t, locale) {
   const rows = core.contractRows(contract);
   if (!rows.length) return null;
   const rowNodes = ui.each(
     rows,
     row => `contract:${row.key}`,
-    row => fmt.versionOf([row.key, row.text, CONTRACT_LABEL_KEYS[row.key] || '']),
+    row => fmt.versionOf([row.key, row.text, CONTRACT_LABEL_KEYS[row.key] || '', locale]),
     row => {
       const labelKey = CONTRACT_LABEL_KEYS[row.key] || `panel.contract.${row.key}`;
       const label = t(labelKey);
@@ -1102,7 +1087,7 @@ function detailNode(view, props, deps, session, current, narrow) {
     return ui.col({ key: 'detail', gap: 8, minW: 0 }, children);
   }
   children.push(detailHeaderNode(session, current, deps));
-  const contractNode = contractSection(session.contract, t);
+  const contractNode = contractSection(session.contract, t, localeKey(deps.ctx));
   if (contractNode) children.push(contractNode);
   // P4 extension points: graph slot (between contract and actions) and the
   // action row (between graph and items), matching the legacy fixed order.

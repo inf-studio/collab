@@ -193,6 +193,8 @@ function createSnapshotStore(ctx, opts) {
   };
   let inFlight = false;
   let disposed = false;
+  /** Window visibility (false while hidden/minimised): hidden windows stop polling. */
+  let visible = true;
   /** @type {any} */
   let timer;
   /** The source the rows on screen belong to; '' before the first request. */
@@ -290,10 +292,12 @@ function createSnapshotStore(ctx, opts) {
 
   /**
    * Starts the single window poller (2 s). Loads once at once; no-op when a
-   * timer exists, the store is disposed, or the host lists no session at all.
+   * timer exists, the store is disposed, the window is hidden, or the host
+   * lists no session at all.
    */
   function start() {
     if (disposed || timer !== undefined) return;
+    if (!visible) return;
     if (!hasSessions()) return;
     void load();
     timer = timers.setInterval(() => {
@@ -370,6 +374,29 @@ function createSnapshotStore(ctx, opts) {
       }
     });
     connections.push(connection);
+  }
+
+  // Visibility: the host fires `App.VisibilityChanged(false)` when the window
+  // hides/minimises and `(true)` when it is visible again. Stop the poller
+  // while hidden (the spec's "hidden page does not poll") and restart the one
+  // poller on return — never a second timer. A host without the service (or an
+  // older App) is assumed visible throughout.
+  try {
+    const app = ctx.GetService('App');
+    if (app && app.VisibilityChanged && typeof app.VisibilityChanged.Connect === 'function') {
+      const connection = app.VisibilityChanged.Connect((isVisible) => {
+        if (disposed) return;
+        visible = isVisible !== false;
+        if (!visible) {
+          stop();
+          return;
+        }
+        start();
+      });
+      connections.push(connection);
+    }
+  } catch {
+    /* no App service (older window / test host): always visible */
   }
 
   // Disposal: the host fires `ctx.Disposing` and aborts `task.signal` on hot

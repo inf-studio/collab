@@ -194,6 +194,7 @@ function createGraphState(ctx, deps) {
       Math.round(localState.pan.y * 10) / 10,
       localState.hovered,
       localState.dragging,
+      fmt.localeKey(ctx),
       t('panel.global')
     ]);
   }
@@ -471,8 +472,8 @@ function createGraphState(ctx, deps) {
       /** @type {any} */
       const op = {
         kind: 'line',
-        from: [from.x, from.y],
-        to: [to.x, to.y],
+        from: [round2(from.x - box.x), round2(from.y - box.y)],
+        to: [round2(to.x - box.x), round2(to.y - box.y)],
         color: active ? 'accent' : 'text-weaker',
         width: active ? 2 : 1.2
       };
@@ -509,15 +510,20 @@ function createGraphState(ctx, deps) {
             : 'border-base';
       shapes.push({
         kind: 'rect',
-        rect: [round2(p.x - w / 2), round2(p.y - core.GRAPH_BOX_H / 2), round2(w), core.GRAPH_BOX_H],
+        rect: [
+          round2(p.x - w / 2 - box.x),
+          round2(p.y - core.GRAPH_BOX_H / 2 - box.y),
+          round2(w),
+          core.GRAPH_BOX_H
+        ],
         radius: 4,
         fill,
         stroke,
         strokeWidth: selected ? 2 : 1
       });
       if (neighbours(node.id) > 0) {
-        const bx = p.x + w / 2 - core.GRAPH_BADGE_W - 2;
-        const by = p.y - 5;
+        const bx = p.x + w / 2 - core.GRAPH_BADGE_W - 2 - box.x;
+        const by = p.y - 5 - box.y;
         const collapsed = localState.collapsed.has(node.id);
         shapes.push({
           kind: 'rect',
@@ -546,7 +552,8 @@ function createGraphState(ctx, deps) {
       }
 
       // Overlay label: pinned in canvas points (the canvas is a fixed 320×180
-      // element, so the 640×360 viewBox scales by exactly 0.5 at 1× zoom).
+      // element, so the full 640×360 view scales by exactly 0.5 at 1× zoom).
+      // Shapes and labels both live in view space (world minus box.x/box.y).
       const centerPx = (p.x - box.x) * scaleX;
       const centerPy = (p.y - box.y) * scaleY;
       const labelW = Math.max(8, (w - core.GRAPH_BADGE_W - 4) * scaleX);
@@ -601,7 +608,10 @@ function createGraphState(ctx, deps) {
         key: 'graph-canvas',
         w: CANVAS_W,
         h: CANVAS_H,
-        viewBox: [round2(box.x), round2(box.y), round2(box.width), round2(box.height)],
+        // Contract 1.22: `viewBox` is the logical `[width, height]` scaled to
+        // the element bounds; shapes are already translated into view space
+        // (world coordinate − box.x/box.y).
+        viewBox: [round2(box.width), round2(box.height)],
         shapes,
         fill: 'bg-weak',
         border: 'border-weak',

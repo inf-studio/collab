@@ -159,14 +159,22 @@ console.log('\n1. graph derivation + ui.canvas rendering');
   function canvasOf(node) {
     return findByKey(node, 'graph-canvas');
   }
-  function pointerAt(canvas, gx, gy, extra = {}) {
-    const [bx, by, bw, bh] = canvas.props.viewBox;
-    return { kind: 'pointer', nx: (gx - bx) / bw, ny: (gy - by) / bh, ...extra };
+  function boxOf(env) {
+    return core.viewBoxOf(env.graph.zoom, env.graph.pan);
+  }
+  function eventAt(env, gx, gy, extra = {}) {
+    const box = boxOf(env);
+    return {
+      kind: 'pointer',
+      nx: (gx - box.x) / box.width,
+      ny: (gy - box.y) / box.height,
+      ...extra
+    };
   }
   function clickGraphPoint(env, session, gx, gy) {
     const node = renderGraph(env, session);
     const canvas = canvasOf(node);
-    const event = pointerAt(canvas, gx, gy, { button: 'left' });
+    const event = eventAt(env, gx, gy, { button: 'left' });
     canvas.props.onPointerDown({ ...event, kind: 'pointer-down' });
     canvas.props.onPointerUp({ ...event, kind: 'pointer-up' });
   }
@@ -196,9 +204,11 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     const canvas = canvasOf(node);
     const { graph, layout } = layoutFor(env, undefined);
     expect(
-      'L0 global: canvas has a 640×360 viewBox at 1× zoom, fixed 320×180 size, declared props only',
+      'L0 global: canvas has a 2-tuple [640,360] viewBox at 1× zoom, fixed 320×180 size, declared props only',
       Boolean(canvas) &&
-        json(canvas.props.viewBox) === json([0, 0, 640, 360]) &&
+        Array.isArray(canvas.props.viewBox) &&
+        canvas.props.viewBox.length === 2 &&
+        json(canvas.props.viewBox) === json([640, 360]) &&
         canvas.props.w === 320 &&
         canvas.props.h === 180 &&
         typeof canvas.props.onScroll === 'function' &&
@@ -379,15 +389,9 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     // workspace node click at global level
     const globalEnv = makeGraphEnv();
     const globalCanvas = canvasOf(renderGraph(globalEnv, undefined));
-    const [bx, by, bw, bh] = globalCanvas.props.viewBox;
     const globalLayout = layoutFor(globalEnv, undefined).layout;
     const alphaPoint = globalLayout.points.get('/data/project/alpha');
-    const workspaceEvent = {
-      kind: 'pointer',
-      button: 'left',
-      nx: (alphaPoint.x - bx) / bw,
-      ny: (alphaPoint.y - by) / bh
-    };
+    const workspaceEvent = eventAt(globalEnv, alphaPoint.x, alphaPoint.y, { button: 'left' });
     globalCanvas.props.onPointerDown({ ...workspaceEvent, kind: 'pointer-down' });
     globalCanvas.props.onPointerUp({ ...workspaceEvent, kind: 'pointer-up' });
     expect(
@@ -418,46 +422,97 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     node = renderGraph(env, session);
     canvas = canvasOf(node);
     const zoomed = canvas.props.viewBox;
-    const anchorX = zoomed[0] + 0.75 * zoomed[2];
-    const anchorY = zoomed[1] + 0.25 * zoomed[3];
+    const zoomBox = boxOf(env);
+    const anchorX = zoomBox.x + 0.75 * zoomBox.width;
+    const anchorY = zoomBox.y + 0.25 * zoomBox.height;
     expect(
-      'wheel up zooms in around the pointer (viewBox shrinks, anchor graph point fixed)',
+      'wheel up zooms in around the pointer (2-tuple viewBox shrinks, anchor graph point fixed)',
       env.graph.zoom > 1 &&
-        zoomed[2] < 640 &&
-        zoomed[3] < 360 &&
+        zoomed.length === 2 &&
+        zoomed[0] < 640 &&
+        zoomed[1] < 360 &&
+        approx(zoomed[0], round2(zoomBox.width)) &&
+        approx(zoomed[1], round2(zoomBox.height)) &&
         approx(anchorX, 480, 1) &&
         approx(anchorY, 90, 1),
       json({ zoom: env.graph.zoom, viewBox: zoomed, anchorX, anchorY })
     );
     const { layout } = layoutFor(env, session);
-    const pointBefore = canvas.props.shapes
-      .filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H)
-      .map(op => json(op.rect));
+    const alphaWorld = layout.points.get('ses_alpha');
+    const alphaWidth = layout.widths.get('ses_alpha');
+    const expectedAlphaRect = [
+      round2(alphaWorld.x - alphaWidth / 2 - zoomBox.x),
+      round2(alphaWorld.y - core.GRAPH_BOX_H / 2 - zoomBox.y),
+      round2(alphaWidth),
+      core.GRAPH_BOX_H
+    ];
+    const worldAlphaRect = [
+      round2(alphaWorld.x - alphaWidth / 2),
+      round2(alphaWorld.y - core.GRAPH_BOX_H / 2),
+      round2(alphaWidth),
+      core.GRAPH_BOX_H
+    ];
+    const rectOpsZoomed = canvas.props.shapes.filter(
+      op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H
+    );
+    const translatedRect = rectOpsZoomed.find(
+      op =>
+        approx(op.rect[0], expectedAlphaRect[0], 0.01) &&
+        approx(op.rect[1], expectedAlphaRect[1], 0.01) &&
+        approx(op.rect[2], expectedAlphaRect[2], 0.01)
+    );
+    const worldStillThere = rectOpsZoomed.some(
+      op =>
+        approx(op.rect[0], worldAlphaRect[0], 0.01) &&
+        approx(op.rect[1], worldAlphaRect[1], 0.01) &&
+        approx(op.rect[2], worldAlphaRect[2], 0.01)
+    );
+    const badgeViewX = alphaWorld.x + alphaWidth / 2 - core.GRAPH_BADGE_W - 2 - zoomBox.x;
+    const badgeViewY = alphaWorld.y - 5 - zoomBox.y;
+    const badgeRect = canvas.props.shapes.find(
+      op =>
+        op.kind === 'rect' &&
+        op.rect[2] === 10 &&
+        approx(op.rect[0], round2(badgeViewX), 0.01) &&
+        approx(op.rect[1], round2(badgeViewY), 0.01)
+    );
+    const alphaEdge = canvas.props.shapes.find(
+      op =>
+        op.kind === 'line' &&
+        approx(op.from[0], round2(alphaWorld.x - zoomBox.x), 0.01) &&
+        approx(op.from[1], round2(alphaWorld.y - zoomBox.y), 0.01)
+    );
     expect(
-      'zoom did not move node geometry (only the viewBox changed)',
-      pointBefore.every(rect => json(rect).length > 2) &&
-        canvas.props.shapes
-          .filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H)
-          .some(op => approx(op.rect[0], round2(layout.points.get('ses_alpha').x - layout.widths.get('ses_alpha') / 2)))
+      'shapes are translated into view space (world − box.x/box.y): node rect, badge rect and edge all shift',
+      Boolean(translatedRect) &&
+        !worldStillThere &&
+        Boolean(badgeRect) &&
+        Boolean(alphaEdge) &&
+        zoomBox.x !== 0,
+      json({ expectedAlphaRect, zoomBox })
     );
     // zoom clamps at 2.5 and 0.6
     for (let index = 0; index < 40; index += 1) {
       canvas.props.onScroll({ kind: 'scroll', dy: -100, nx: 0.5, ny: 0.5 });
     }
-    const top = { zoom: env.graph.zoom, box: canvasOf(renderGraph(env, session)).props.viewBox };
+    const topCanvas = canvasOf(renderGraph(env, session));
+    const top = { zoom: env.graph.zoom, box: boxOf(env), viewBox: topCanvas.props.viewBox };
     for (let index = 0; index < 80; index += 1) {
       canvas.props.onScroll({ kind: 'scroll', dy: 100, nx: 0.5, ny: 0.5 });
     }
-    const bottom = { zoom: env.graph.zoom, box: canvasOf(renderGraph(env, session)).props.viewBox };
+    const bottomCanvas = canvasOf(renderGraph(env, session));
+    const bottom = { zoom: env.graph.zoom, box: boxOf(env), viewBox: bottomCanvas.props.viewBox };
     expect(
-      'zoom range clamps at 2.5× (256×144 viewBox) and 0.6× (1066.67×600, x −213.33)',
+      'zoom range clamps at 2.5× (256×144) and 0.6× (1066.67×600, x −213.33) with a 2-tuple viewBox',
       top.zoom === 2.5 &&
-        approx(top.box[2], 256) &&
-        approx(top.box[3], 144) &&
+        approx(top.box.width, 256) &&
+        approx(top.box.height, 144) &&
+        json(top.viewBox) === json([256, 144]) &&
         bottom.zoom === 0.6 &&
-        approx(bottom.box[2], 1066.67) &&
-        approx(bottom.box[3], 600) &&
-        approx(bottom.box[0], -213.33),
+        approx(bottom.box.width, 1066.67) &&
+        approx(bottom.box.height, 600) &&
+        approx(bottom.box.x, -213.33) &&
+        json(bottom.viewBox) === json([1066.67, 600]),
       json({ top, bottom })
     );
 
@@ -472,34 +527,60 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     resetCanvas.props.onPointerUp({ ...blankDown, kind: 'pointer-up' });
     resetCanvas.props.onPointerDown({ ...blankDown, kind: 'pointer-down' });
     resetCanvas.props.onPointerUp({ ...blankDown, kind: 'pointer-up' });
-    const afterReset = canvasOf(renderGraph(resetEnv, session)).props.viewBox;
+    const resetCanvasAfter = canvasOf(renderGraph(resetEnv, session));
+    const afterReset = resetCanvasAfter.props.viewBox;
     expect(
-      'double-clicking blank canvas resets to 1× and pan 0 (viewBox 0 0 640 360)',
+      'double-clicking blank canvas resets to 1× and pan 0 (viewBox [640,360], box origin 0,0)',
       resetEnv.graph.zoom === 1 &&
         resetEnv.graph.pan.x === 0 &&
         resetEnv.graph.pan.y === 0 &&
-        json(afterReset) === json([0, 0, 640, 360]),
-      json({ zoom: resetEnv.graph.zoom, box: afterReset })
+        json(afterReset) === json([640, 360]) &&
+        resetEnv.graph.pan.x === 0 &&
+        boxOf(resetEnv).x === 0 &&
+        boxOf(resetEnv).y === 0,
+      json({ zoom: resetEnv.graph.zoom, viewBox: afterReset, box: boxOf(resetEnv) })
     );
 
     // drag blank canvas: drag right pans view left; clamped to −64.
     resetCanvas.props.onPointerDown({ kind: 'pointer-down', button: 'left', nx: 0.02, ny: 0.98 });
     resetCanvas.props.onPointerMove({ kind: 'pointer-move', nx: 0.95, ny: 0.98, buttons: 1 });
     resetCanvas.props.onPointerUp({ kind: 'pointer-up', nx: 0.95, ny: 0.98 });
-    const panned = canvasOf(renderGraph(resetEnv, session)).props.viewBox;
+    const pannedCanvas = canvasOf(renderGraph(resetEnv, session));
+    const panned = pannedCanvas.props.viewBox;
+    const panBox = boxOf(resetEnv);
+    const panLayout = layoutFor(resetEnv, session).layout;
+    const panAlpha = panLayout.points.get('ses_alpha');
+    const panAlphaW = panLayout.widths.get('ses_alpha');
+    const pannedAlphaRect = pannedCanvas.props.shapes.find(
+      op =>
+        op.kind === 'rect' &&
+        op.rect[3] === core.GRAPH_BOX_H &&
+        approx(op.rect[0], round2(panAlpha.x - panAlphaW / 2 - panBox.x), 0.01) &&
+        approx(op.rect[1], round2(panAlpha.y - core.GRAPH_BOX_H / 2 - panBox.y), 0.01)
+    );
+    const worldAlphaInPan = pannedCanvas.props.shapes.some(
+      op =>
+        op.kind === 'rect' &&
+        op.rect[3] === core.GRAPH_BOX_H &&
+        approx(op.rect[0], round2(panAlpha.x - panAlphaW / 2), 0.01)
+    );
     expect(
-      'dragging the blank canvas pans (over-drag clamped at −64, 10% margin)',
-      approx(panned[0], -64) && approx(resetEnv.graph.pan.x, -64),
-      json({ box: panned, pan: resetEnv.graph.pan })
+      'dragging the blank canvas pans (over-drag clamped at −64, 10% margin) and shapes shift with box.x (viewBox unchanged)',
+      panBox.x === -64 &&
+        approx(resetEnv.graph.pan.x, -64) &&
+        json(panned) === json([640, 360]) &&
+        Boolean(pannedAlphaRect) &&
+        !worldAlphaInPan,
+      json({ viewBox: panned, box: panBox, pan: resetEnv.graph.pan })
     );
     const reversedCanvas = canvasOf(renderGraph(resetEnv, session));
     reversedCanvas.props.onPointerDown({ kind: 'pointer-down', button: 'left', nx: 0.98, ny: 0.98 });
     reversedCanvas.props.onPointerMove({ kind: 'pointer-move', nx: 0.4, ny: 0.98, buttons: 1 });
     reversedCanvas.props.onPointerUp({ kind: 'pointer-up', nx: 0.4, ny: 0.98 });
-    const pannedBack = canvasOf(renderGraph(resetEnv, session)).props.viewBox;
+    const pannedBack = boxOf(resetEnv);
     expect(
       'dragging the other way is clamped at +64 (the view never leaves the canvas)',
-      approx(pannedBack[0], 64) && approx(resetEnv.graph.pan.x, 64),
+      approx(pannedBack.x, 64) && approx(resetEnv.graph.pan.x, 64),
       json({ box: pannedBack, pan: resetEnv.graph.pan })
     );
 
@@ -509,13 +590,7 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     const nodeCanvas = canvasOf(renderGraph(nodeEnv, session));
     const beforePan = { ...nodeEnv.graph.pan };
     const alphaPoint = layoutFor(nodeEnv, session).layout.points.get('ses_alpha');
-    const [vx, vy, vw, vh] = nodeCanvas.props.viewBox;
-    const onNode = {
-      kind: 'pointer',
-      button: 'left',
-      nx: (alphaPoint.x - vx) / vw,
-      ny: (alphaPoint.y - vy) / vh
-    };
+    const onNode = eventAt(nodeEnv, alphaPoint.x, alphaPoint.y, { button: 'left' });
     nodeCanvas.props.onPointerDown({ ...onNode, kind: 'pointer-down' });
     nodeCanvas.props.onPointerMove({ ...onNode, kind: 'pointer-move', nx: 0.95, ny: 0.1, buttons: 1 });
     nodeCanvas.props.onPointerUp({ ...onNode, kind: 'pointer-up', nx: 0.95, ny: 0.1 });
@@ -532,13 +607,7 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     hitCanvas.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.5, ny: 0.5 });
     hitCanvas = canvasOf(renderGraph(hitEnv, session));
     const child = layoutFor(hitEnv, session).layout.points.get('ses_child');
-    const [hx, hy, hw, hh] = hitCanvas.props.viewBox;
-    const childEvent = {
-      kind: 'pointer',
-      button: 'left',
-      nx: (child.x - hx) / hw,
-      ny: (child.y - hy) / hh
-    };
+    const childEvent = eventAt(hitEnv, child.x, child.y, { button: 'left' });
     hitCanvas.props.onPointerDown({ ...childEvent, kind: 'pointer-down' });
     hitCanvas.props.onPointerUp({ ...childEvent, kind: 'pointer-up' });
     expect(
@@ -619,11 +688,9 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     let canvas = canvasOf(renderGraph(env, session));
     const { layout } = layoutFor(env, session);
     const alphaPoint = layout.points.get('ses_alpha');
-    const [bx, by, bw, bh] = canvas.props.viewBox;
     canvas.props.onPointerMove({
-      kind: 'pointer-move',
-      nx: (alphaPoint.x - bx) / bw,
-      ny: (alphaPoint.y - by) / bh
+      ...eventAt(env, alphaPoint.x, alphaPoint.y),
+      kind: 'pointer-move'
     });
     canvas = canvasOf(renderGraph(env, session));
     const activeEdge = op => op.kind === 'line' && op.width === 2 && op.color === 'accent';
@@ -707,6 +774,36 @@ console.log('\n1. graph derivation + ui.canvas rendering');
         layout.points.size === 8,
       json({ nodes: graph.nodes.length, truncated: graph.truncated, more: more?.props })
     );
+  }
+
+  // --- locale switch changes graph version/memo and zh copy.
+  {
+    const env = makeGraphEnv();
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    env.state.pickSession('ses_alpha');
+    const view = createFakeView();
+    const first = renderGraph(env, session, view);
+    const versionEn = env.graph.version(session);
+    const legendEn = String(findByKey(first, 'graph-legend')?.content);
+    const labelEn = canvasOf(first).props.label;
+    i18n.setLocale('zh');
+    const versionZh = env.graph.version(session);
+    const second = renderGraph(env, session, view);
+    const graphMemoZh = view.memoCalls.filter(memo => memo.key === 'graph').at(-1);
+    const legendZh = String(findByKey(second, 'graph-legend')?.content);
+    const labelZh = canvasOf(second).props.label;
+    expect(
+      'locale switch changes graph version, rebuilds the graph memo and renders zh legend/title',
+      versionEn !== versionZh &&
+        graphMemoZh.hit === false &&
+        legendEn.includes('session') &&
+        legendZh.includes('会话') &&
+        legendZh.includes('滚轮缩放') &&
+        labelEn === 'Relations' &&
+        labelZh === '关系图',
+      json({ changed: versionEn !== versionZh, hit: graphMemoZh?.hit, legendZh, labelZh })
+    );
+    i18n.setLocale('en');
   }
 
   // --- graph memo stability + version changes.
@@ -1186,6 +1283,30 @@ function actionButtons(root) {
   );
 }
 
+// --- locale switch: actions version changes, memo rebuilds, zh labels.
+{
+  const env = actionEnv({ dialog: null });
+  const view = createFakeView();
+  const session = { sid: 'ses_beta' };
+  const first = env.render(session, view);
+  const versionEn = env.actions.version(session);
+  const labelEn = actionButton(first, 'escalate').props.text;
+  i18nA.setLocale('zh');
+  const versionZh = env.actions.version(session);
+  const second = env.render(session, view);
+  const memoZh = view.memoCalls.filter(memo => memo.key === 'actions:ses_beta').at(-1);
+  expect(
+    'locale switch changes actions version, rebuilds the row memo and renders zh button labels',
+    versionEn !== versionZh &&
+      memoZh.hit === false &&
+      labelEn === 'Escalate' &&
+      actionButton(second, 'escalate').props.text === '加急' &&
+      actionButton(second, 'archive').props.text === '归档',
+    json({ changed: versionEn !== versionZh, hit: memoZh?.hit, label: actionButton(second, 'escalate')?.props?.text })
+  );
+  i18nA.setLocale('en');
+}
+
 // --- action memo stability: unchanged state hits, arming/busy rebuild.
 {
   const env = actionEnv({ dialog: null });
@@ -1326,7 +1447,9 @@ console.log('\n3. panel integration + stable-row memo across polls');
     'a graph interaction (zoom) changes the slot version so the detail memo rebuilds with the new viewBox',
     detailMemoZoom.hit === false &&
       zoomedCanvas !== canvasNode &&
-      zoomedCanvas.props.viewBox[2] < 640,
+      zoomedCanvas.props.viewBox.length === 2 &&
+      zoomedCanvas.props.viewBox[0] < 640 &&
+      zoomedCanvas.props.viewBox[1] < 360,
     json({ hit: detailMemoZoom.hit, viewBox: zoomedCanvas?.props?.viewBox })
   );
 

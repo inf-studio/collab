@@ -477,8 +477,10 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     calls.openPanel.length = 0;
     command.run();
     expect(
-      'command.run opens the main panel for the routed session',
-      calls.openPanel.length === 1 && calls.openPanel[0].panelId === 'main' && calls.openPanel[0].options === undefined,
+      'command.run opens the main panel instance for the routed session',
+      calls.openPanel.length === 1 &&
+        calls.openPanel[0].panelId === 'main' &&
+        json(calls.openPanel[0].options) === json({ instance: 'main' }),
       json(calls.openPanel)
     );
   }
@@ -495,8 +497,11 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     layoutStates.ses_c = 'listed';
     layoutStates.ses_d = 'closed';
     expect(
-      'menu.opened treats PanelState selected/visible as open, listed/closed as not',
-      menu.opened('ses_a') === true && menu.opened('ses_b') === true && menu.opened('ses_c') === false && menu.opened('ses_d') === false
+      'menu.opened treats listed/selected/visible as open and only closed as not',
+      menu.opened('ses_a') === true &&
+        menu.opened('ses_b') === true &&
+        menu.opened('ses_c') === true &&
+        menu.opened('ses_d') === false
     );
     calls.openPanel.length = 0;
     menu.run('ses_beta');
@@ -504,14 +509,14 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
       'menu.run(sid) opens the panel for that session',
       calls.openPanel.length === 1 &&
         calls.openPanel[0].panelId === 'main' &&
-        json(calls.openPanel[0].options) === json({ sessionId: 'ses_beta' }),
+        json(calls.openPanel[0].options) === json({ sessionId: 'ses_beta', instance: 'main' }),
       json(calls.openPanel)
     );
     calls.openPanel.length = 0;
     menu.run(undefined);
     expect(
-      'menu.run(undefined) falls back to the routed session',
-      calls.openPanel.length === 1 && calls.openPanel[0].options === undefined,
+      'menu.run(undefined) falls back to the routed session (instance only)',
+      calls.openPanel.length === 1 && json(calls.openPanel[0].options) === json({ instance: 'main' }),
       json(calls.openPanel)
     );
   }
@@ -552,7 +557,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
       'header counts click opens the panel for its session',
       calls.openPanel.length === 1 &&
         calls.openPanel[0].panelId === 'main' &&
-        json(calls.openPanel[0].options) === json({ sessionId: 'ses_alpha' }),
+        json(calls.openPanel[0].options) === json({ sessionId: 'ses_alpha', instance: 'main' }),
       json(calls.openPanel)
     );
     i18n.setLocale('zh');
@@ -658,7 +663,10 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     press(node);
     expect(
       'header counts on error read `collab: n/a` and still open the panel',
-      node?.props?.text === 'collab: n/a' && calls.openPanel.length === 1 && calls.openPanel[0].options?.sessionId === 'ses_alpha',
+      node?.props?.text === 'collab: n/a' &&
+        calls.openPanel.length === 1 &&
+        calls.openPanel[0].options?.sessionId === 'ses_alpha' &&
+        calls.openPanel[0].options?.instance === 'main',
       json({ text: node?.props?.text, opened: calls.openPanel })
     );
     const okStore = createFakeStore({ loading: false, data: undefined, at: 0 });
@@ -1485,6 +1493,22 @@ console.log('\n5. stable rows (key / version) + memoized detail');
       view.memoCalls[view.memoCalls.length - 1].key === 'detail' &&
       view.memoCalls[view.memoCalls.length - 1].hit === false,
     'locale versions'
+  );
+  const seventhContractRows = seventh.eachCalls.find(call => call.keys.some(key => String(key).startsWith('contract:')));
+  const eighthContractRows = eighth.eachCalls.find(call => call.keys.some(key => String(key).startsWith('contract:')));
+  const changedContractRows = seventhContractRows
+    ? seventhContractRows.keys.filter(
+        (key, index) =>
+          seventhContractRows.versions[index] !==
+          eighthContractRows.versions[eighthContractRows.keys.indexOf(key)]
+      )
+    : [];
+  expect(
+    'locale switch changes every contract row version and renders zh labels',
+    changedContractRows.length === 5 &&
+      collectText(eighth.root).includes('主线') &&
+      collectText(eighth.root).includes('会话契约'),
+    json(changedContractRows)
   );
 }
 

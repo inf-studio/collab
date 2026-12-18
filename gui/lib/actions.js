@@ -104,7 +104,8 @@ function createActionState(ctx, deps) {
       'actions',
       busy,
       effective ? [effective.id, effective.sid] : null,
-      actionsEnabled()
+      actionsEnabled(),
+      fmt.localeKey(ctx)
     ]);
   }
 
