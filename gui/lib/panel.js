@@ -1095,7 +1095,8 @@ function detailNode(view, props, deps, session, current, narrow) {
   if (!session) {
     // P4: the global/workspace graph level mounts here through `deps.slots.graph`.
     if (deps.slots && typeof deps.slots.graph === 'function') {
-      children.push(deps.slots.graph({ view, props, session: undefined, deps }));
+      const graphNode = deps.slots.graph({ view, props, session: undefined, deps });
+      if (graphNode) children.push(graphNode);
     }
     children.push(ui.text(t('panel.pick'), { key: 'detail-pick', color: 'text-weak' }));
     return ui.col({ key: 'detail', gap: 8, minW: 0 }, children);
@@ -1106,10 +1107,12 @@ function detailNode(view, props, deps, session, current, narrow) {
   // P4 extension points: graph slot (between contract and actions) and the
   // action row (between graph and items), matching the legacy fixed order.
   if (deps.slots && typeof deps.slots.graph === 'function') {
-    children.push(deps.slots.graph({ view, props, session, deps }));
+    const graphNode = deps.slots.graph({ view, props, session, deps });
+    if (graphNode) children.push(graphNode);
   }
   if (deps.slots && typeof deps.slots.actions === 'function') {
-    children.push(deps.slots.actions({ view, props, session, deps }));
+    const actionNode = deps.slots.actions({ view, props, session, deps });
+    if (actionNode) children.push(actionNode);
   }
   children.push(detailItemsNode(session, current, deps));
   return ui.col({ key: 'detail', gap: 8, minW: 0 }, children);
@@ -1122,10 +1125,20 @@ function detailNode(view, props, deps, session, current, narrow) {
  * @param {string | null} selectedWorkspace
  * @param {any} ctx
  */
-function detailVersion(session, current, narrow, selectedWorkspace, ctx) {
+/**
+ * @param {any | undefined} session
+ * @param {string} current
+ * @param {boolean} narrow
+ * @param {string | null} selectedWorkspace
+ * @param {any} ctx
+ * @param {string} [slotVersion]
+ */
+function detailVersion(session, current, narrow, selectedWorkspace, ctx, slotVersion) {
+  /** @type {string | undefined} */
+  const slot = slotVersion;
   const locale = localeKey(ctx);
   if (!session) {
-    return fmt.versionOf(['detail-pick', narrow, selectedWorkspace, locale]);
+    return fmt.versionOf(['detail-pick', narrow, selectedWorkspace, locale, slot ?? '']);
   }
   return fmt.versionOf([
     'detail',
@@ -1145,7 +1158,8 @@ function detailVersion(session, current, narrow, selectedWorkspace, ctx) {
     session.queue || [],
     current,
     narrow,
-    locale
+    locale,
+    slot ?? ''
   ]);
 }
 
@@ -1403,7 +1417,18 @@ function renderPanel(view, props, deps) {
         );
       }
       if (showDetail) {
-        const version = detailVersion(selectedSession, current, narrow, state.selectedWorkspace, ctx);
+        const slotVersion =
+          deps.slots && typeof deps.slots.version === 'function'
+            ? String(deps.slots.version(selectedSession))
+            : undefined;
+        const version = detailVersion(
+          selectedSession,
+          current,
+          narrow,
+          state.selectedWorkspace,
+          ctx,
+          slotVersion
+        );
         const detail = view.Memo('detail', version, () =>
           detailNode(view, props, deps, selectedSession, current, narrow)
         );

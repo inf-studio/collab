@@ -10,6 +10,8 @@ const plugin = require('@opencode/plugin');
 
 const { createSnapshotStore } = require('./lib/store.js');
 const { createPanelState, renderPanel } = require('./lib/panel.js');
+const { createGraphState } = require('./lib/graph.js');
+const { createActionState } = require('./lib/actions.js');
 const entries = require('./lib/entries.js');
 const interact = require('./lib/interact.js');
 
@@ -35,8 +37,24 @@ module.exports = plugin.defineWindow((ctx) => {
   /** @param {string} [sessionId] */
   const openOrProbe = sessionId => interact.openPanelOrProbe(ctx, openDeps, sessionId);
 
+  // P4: the relation graph and the action row mount into the detail pane's
+  // fixed slots (header → contract → graph → actions → items). Their state is
+  // window-local (zoom/pan/fold/hover, busy/armed) and never snapshot data.
+  const graphState = createGraphState(ctx, { store, state: panelState, t });
+  const actionState = createActionState(ctx, { store, t });
   /** @type {{ ctx: any, store: any, state: any, t: any, slots?: any }} */
-  const panelDeps = { ctx, store, state: panelState, t };
+  const panelDeps = {
+    ctx,
+    store,
+    state: panelState,
+    t,
+    slots: {
+      graph: (/** @type {any} */ entry) => graphState.render(entry),
+      actions: (/** @type {any} */ entry) => actionState.render(entry),
+      version: (/** @type {any} */ session) =>
+        `${graphState.version(session)}|${actionState.version(session)}`
+    }
+  };
 
   ctx.AddPanel({
     id: PANEL_ID,

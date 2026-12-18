@@ -73,11 +73,16 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
 
 ## P4 交互：关系图 + 写操作
 
-- [ ] `gui/lib/graph.js`：`ui.canvas` 关系图（布局/边/标签/`+N`、zoom 0.6–2.5、pan 钳制、
-      点击选中、悬停高亮）；保持 `graph-layout.ts` 语义（parity 测试）。
-- [ ] 操作行：escalate / freeze / unfreeze / archive 的确认（`Dialog.ConfirmAsync`/`PromptAsync`）、
-      RPC 写调用、toast、刷新看板。
-- [ ] 滚动与稳定行交互回归：轮询不重置滚动（keyed version 不变时不重建）。
+- [x] `gui/lib/graph.js`：`ui.canvas` 关系图（布局/边/标签/`+N`、zoom 0.6–2.5、pan 钳制、
+      点击选中、悬停高亮、折叠 hidden 两遍边扫描、400ms 空白双击复位）；全部走 `gui/lib/core.js`
+      的 `buildGraph`/`layoutGraph`/`zoomBy`/`clampPan`/`viewBoxOf`；状态跨轮询保留。
+- [x] 操作行（`gui/lib/actions.js`）：escalate / freeze / unfreeze / archive 的确认
+      （`Dialog.ConfirmAsync`/`PromptAsync` 真实字段；无 Dialog 两击 armed 回退）、
+      `performAction` RPC 写调用、toast、成功刷新看板；`snapshot.actions === false` 隐藏。
+- [x] 滚动与稳定行交互回归：轮询不重置滚动（keyed version 不变时不重建）；详情 `slots.version`
+      纳入 graph/action 本地状态；面板详情顺序 header → contract → graph → actions → items。
+      测试 `test/gui-psycho-p4.mjs` 71 项；全套 22 套全绿；`tsc --noEmit -p gui` 通过；
+      隔离 2.6.4 serve `features.gui:true` 无 legacy 警告。
 
 验证：`node test/gui-psycho.mjs`；真机点一遍写操作（只读/沙箱目标）。
 

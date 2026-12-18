@@ -1,0 +1,1358 @@
+/**
+ * P4 tests for the Psychoscript GUI: the `ui.canvas` relation graph
+ * (`gui/lib/graph.js`) and the confirmed write-action row (`gui/lib/actions.js`),
+ * plus their wiring into the detail pane (`init.js` slots) and the stable-row /
+ * memo semantics across polls.
+ *
+ * No real host, no DOM: `test/gui-psycho-harness.mjs` supplies the vm loader,
+ * fake `@opencode/ui` constructors, keyed memo view and service doubles.
+ */
+import {
+  ROOT,
+  createFakeCtx,
+  createFakeI18n,
+  createFakeSignal,
+  createFakeStore,
+  createFakeUi,
+  createFakeView,
+  createLoader,
+  deferred,
+  emptySnapshot,
+  fakeSession,
+  flush,
+  okResponse
+} from './gui-psycho-harness.mjs';
+import { resolve } from 'node:path';
+
+const checks = [];
+const expect = (title, ok, detail = '') => {
+  checks.push({ title, ok: Boolean(ok) });
+  console.log(`  ${ok ? '✓' : '✗'} ${title}${detail ? ` — ${detail}` : ''}`);
+};
+const json = value => JSON.stringify(value);
+const clone = value => JSON.parse(JSON.stringify(value));
+const NOW = 1_760_000_000_000;
+const approx = (a, b, epsilon = 0.2) => Math.abs(Number(a) - Number(b)) <= epsilon;
+
+/* ----------------------------------------------------------------- fixtures */
+
+function graphSnapshot() {
+  return {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_alpha', title: 'Alpha 主线', agent: 'build', busy: true, workspace: '/data/project/alpha' },
+      { sid: 'ses_beta', title: 'Beta 协作', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_child', title: '子会话', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_alpha' },
+      { sid: 'ses_gamma', title: 'Gamma', agent: 'build', busy: false, workspace: '/data/project/beta' }
+    ],
+    locks: [],
+    queue: [],
+    handoffs: [
+      { bid: 'b_1', state: 'open', ageMs: 1000, from: 'ses_alpha', claimBy: 'ses_beta', workspace: '/data/project/alpha', title: '交接一' },
+      { bid: 'b_spawn', state: 'claimed', ageMs: 2000, from: 'ses_alpha', claimBy: 'ses_child', workspace: '/data/project/alpha', kind: 'spawn', spawned: 'ses_child' },
+      { bid: 'b_cross', state: 'open', ageMs: 3000, from: 'ses_alpha', claimBy: 'ses_gamma', workspace: '/data/project/beta' },
+      { bid: 'b_extra', state: 'open', ageMs: 4000, from: 'ses_beta', claimBy: 'ses_gamma', workspace: '/data/project/beta' }
+    ]
+  };
+}
+
+function truncatedSnapshot() {
+  const snap = graphSnapshot();
+  snap.sessions = [{ sid: 'ses_alpha', title: 'Alpha', agent: 'build', busy: false, workspace: '/data/project/alpha' }];
+  snap.handoffs = [];
+  for (let index = 1; index <= 10; index += 1) {
+    const sid = `ses_n${String(index).padStart(2, '0')}`;
+    snap.sessions.push({ sid, title: `N${index}`, agent: 'build', busy: false, workspace: '/data/project/alpha' });
+    snap.handoffs.push({ bid: `b_n${index}`, state: 'open', ageMs: 1000, from: 'ses_alpha', claimBy: sid, workspace: '/data/project/alpha' });
+  }
+  return snap;
+}
+
+/* --------------------------------------------------------------- tree utils */
+
+function walk(node, visit) {
+  if (!node || typeof node !== 'object') return;
+  visit(node);
+  if (Array.isArray(node.children)) for (const child of node.children) walk(child, visit);
+}
+function findNode(root, predicate) {
+  let hit;
+  walk(root, node => {
+    if (!hit && predicate(node)) hit = node;
+  });
+  return hit;
+}
+function findByKey(root, key) {
+  return findNode(root, node => node && node.props && node.props.key === key);
+}
+function collectText(root) {
+  const parts = [];
+  walk(root, node => {
+    if (node.type === 'text') parts.push(String(node.content ?? ''));
+    else if (
+      (node.type === 'badge' || node.type === 'button' || node.type === 'pill') &&
+      typeof node.props?.text === 'string'
+    ) {
+      parts.push(node.props.text);
+    }
+  });
+  return parts.join('\n');
+}
+function press(node) {
+  if (!node) throw new Error('press: node not found');
+  const handler = node.props?.onPress;
+  if (typeof handler !== 'function') throw new Error(`press: node ${node.props?.key ?? node.type} has no onPress`);
+  return handler({ kind: 'press', key: node.props?.key });
+}
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+/* ============================================================ 1. GRAPH ==== */
+
+console.log('\n1. graph derivation + ui.canvas rendering');
+{
+  const fakeUi = createFakeUi();
+  const loader = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi.ui
+    }
+  });
+  const core = loader.fromRoot('gui/lib/core.js');
+  const graphModule = loader.fromRoot('gui/lib/graph.js');
+  const panelModule = loader.fromRoot('gui/lib/panel.js');
+  const i18n = createFakeI18n('en');
+
+  function makeGraphEnv(options = {}) {
+    const snapshot = options.snapshot === undefined ? graphSnapshot() : options.snapshot;
+    const store = createFakeStore({
+      loading: false,
+      data: snapshot,
+      at: NOW,
+      sourceKey: 'srv\nses_alpha',
+      source: { server: 'srv', session: 'ses_alpha' }
+    });
+    const session = fakeSession('ses_alpha', { serverId: 'srv', directory: '/data/project/alpha' });
+    const ctxWrap = createFakeCtx({
+      session,
+      list: [session],
+      services: { I18n: i18n.service },
+      rpc: async () => okResponse(snapshot)
+    });
+    const state = panelModule.createPanelState(ctxWrap.ctx, store, { t: i18n.t });
+    const graph = graphModule.createGraphState(ctxWrap.ctx, { store, state, t: i18n.t });
+    return { store, state, graph, ctx: ctxWrap.ctx };
+  }
+
+  function renderGraph(env, session, view = createFakeView()) {
+    return env.graph.render({
+      view,
+      props: { sessionId: 'ses_alpha', placement: 'side', width: 900, height: 720 },
+      session,
+      deps: { ctx: env.ctx, store: env.store, state: env.state, t: i18n.t }
+    });
+  }
+  function canvasOf(node) {
+    return findByKey(node, 'graph-canvas');
+  }
+  function pointerAt(canvas, gx, gy, extra = {}) {
+    const [bx, by, bw, bh] = canvas.props.viewBox;
+    return { kind: 'pointer', nx: (gx - bx) / bw, ny: (gy - by) / bh, ...extra };
+  }
+  function clickGraphPoint(env, session, gx, gy) {
+    const node = renderGraph(env, session);
+    const canvas = canvasOf(node);
+    const event = pointerAt(canvas, gx, gy, { button: 'left' });
+    canvas.props.onPointerDown({ ...event, kind: 'pointer-down' });
+    canvas.props.onPointerUp({ ...event, kind: 'pointer-up' });
+  }
+  function layoutFor(env, session) {
+    const snapshot = env.store.state.data;
+    const sel = session
+      ? { level: 'session', workspace: session.workspace, sid: session.sid }
+      : env.state.selectedWorkspace !== null
+        ? { level: 'workspace', workspace: env.state.selectedWorkspace }
+        : { level: 'global' };
+    const graph = core.buildGraph(snapshot, [], {
+      level: sel.level,
+      workspace: sel.workspace,
+      session: sel.level === 'session' ? sel.sid : undefined
+    });
+    const layout = core.layoutGraph(graph.nodes, {
+      center: sel.level === 'session' ? sel.sid : undefined,
+      label: node => (node.kind === 'workspace' ? node.label || i18n.t('panel.global') : node.label)
+    });
+    return { graph, layout, sel };
+  }
+
+  // --- L0 global: workspaces as nodes, merged cross-workspace edge.
+  {
+    const env = makeGraphEnv();
+    const node = renderGraph(env, undefined);
+    const canvas = canvasOf(node);
+    const { graph, layout } = layoutFor(env, undefined);
+    expect(
+      'L0 global: canvas has a 640×360 viewBox at 1× zoom, fixed 320×180 size, declared props only',
+      Boolean(canvas) &&
+        json(canvas.props.viewBox) === json([0, 0, 640, 360]) &&
+        canvas.props.w === 320 &&
+        canvas.props.h === 180 &&
+        typeof canvas.props.onScroll === 'function' &&
+        typeof canvas.props.onPointerDown === 'function' &&
+        typeof canvas.props.onPointerMove === 'function' &&
+        typeof canvas.props.onPointerUp === 'function' &&
+        canvas.props.label === 'Relations',
+      json(canvas?.props?.viewBox)
+    );
+    expect(
+      'L0 global graph derives 2 workspace nodes and the merged alpha→beta handoff edge (count 2)',
+      graph.nodes.length === 2 &&
+        graph.nodes.every(item => item.kind === 'workspace') &&
+        graph.edges.length === 1 &&
+        graph.edges[0].from === '/data/project/alpha' &&
+        graph.edges[0].to === '/data/project/beta' &&
+        graph.edges[0].count === 2,
+      json(graph)
+    );
+    const edgeOps = canvas.props.shapes.filter(op => op.kind === 'line');
+    const rectOps = canvas.props.shapes.filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H);
+    expect(
+      'L0 canvas shapes: one line per edge + one node rect per node, coordinates from core.layoutGraph',
+      edgeOps.length === 1 &&
+        rectOps.length === 2 &&
+        graph.nodes.every(workspaceNode => {
+          const point = layout.points.get(workspaceNode.id);
+          const width = layout.widths.get(workspaceNode.id);
+          return rectOps.some(
+            op =>
+              approx(op.rect[0], round2(point.x - width / 2)) &&
+              approx(op.rect[1], round2(point.y - core.GRAPH_BOX_H / 2)) &&
+              approx(op.rect[2], round2(width))
+          );
+        }),
+      `${edgeOps.length} edges / ${rectOps.length} nodes`
+    );
+    expect(
+      'L0 canvas: workspace labels are overlay children with pin coordinates and truncated text',
+      (() => {
+        const labels = canvas.children.filter(child => String(child.props?.key ?? '').startsWith('graph-label:'));
+        const alpha = labels.find(child => child.props.key === 'graph-label:/data/project/alpha');
+        const text = alpha && findNode(alpha, item => item.type === 'text');
+        return (
+          labels.length === 2 &&
+          alpha &&
+          typeof alpha.props.pin?.left === 'number' &&
+          typeof alpha.props.pin?.top === 'number' &&
+          text &&
+          String(text.content).length <= core.GRAPH_LABEL_MAX
+        );
+      })(),
+      json(canvas.children.map(child => child.props?.key))
+    );
+    const legend = findByKey(node, 'graph-legend');
+    expect(
+      'L0 legend names the global level, the node cap and the hint; empty/truncated markers absent',
+      findByKey(node, 'slot-graph') &&
+        legend &&
+        String(legend.content).includes('global') &&
+        String(legend.content).includes('at most 8 nodes') &&
+        String(legend.content).includes('double-click resets') &&
+        !findByKey(node, 'graph-more') &&
+        !findByKey(node, 'graph-empty'),
+      String(legend?.content)
+    );
+  }
+
+  // --- L1 workspace: sessions + ghost workspace node, cross edge dashed.
+  {
+    const env = makeGraphEnv();
+    env.state.selectWorkspace('/data/project/alpha');
+    const node = renderGraph(env, undefined);
+    const canvas = canvasOf(node);
+    const { graph, layout } = layoutFor(env, undefined);
+    const rectOps = canvas.props.shapes.filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H);
+    expect(
+      'L1 workspace: nodes are alpha sessions + the beta workspace ghost; cross edge lands on the ghost',
+      env.graph.levelOf(undefined) === 'workspace' &&
+        graph.nodes.some(item => item.id === 'ses_alpha') &&
+        graph.nodes.some(item => item.id === 'ses_child') &&
+        graph.nodes.some(item => item.id === '/data/project/beta' && item.kind === 'workspace') &&
+        !graph.nodes.some(item => item.id === 'ses_gamma') &&
+        graph.edges.some(edge => edge.from === 'ses_alpha' && edge.to === '/data/project/beta'),
+      json(graph.nodes.map(item => item.id))
+    );
+    const lineFor = (from, to) =>
+      canvas.props.shapes.find(
+        op =>
+          op.kind === 'line' &&
+          approx(op.from[0], layout.points.get(from).x) &&
+          approx(op.to[0], layout.points.get(to).x) &&
+          approx(op.from[1], layout.points.get(from).y) &&
+          approx(op.to[1], layout.points.get(to).y)
+      );
+    expect(
+      'L1 line styles: cross-boundary edge dashed [4,3] (kind-independent), spawn dotted [1,3], handoff solid',
+      json(lineFor('ses_alpha', '/data/project/beta')?.dash) === json([4, 3]) &&
+        json(lineFor('ses_alpha', 'ses_child')?.dash) === json([1, 3]) &&
+        lineFor('ses_alpha', 'ses_beta')?.dash === undefined,
+      json({
+        cross: lineFor('ses_alpha', '/data/project/beta')?.dash,
+        spawn: lineFor('ses_alpha', 'ses_child')?.dash,
+        handoff: lineFor('ses_alpha', 'ses_beta')?.dash
+      })
+    );
+    expect(
+      'L1 legend reads workspace',
+      String(findByKey(node, 'graph-legend')?.content).includes('workspace')
+    );
+    // workspace node rects count == visible graph nodes
+    expect(
+      'L1 node rect count matches layout nodes',
+      rectOps.length === graph.nodes.length && graph.nodes.every(item => layout.points.has(item.id)),
+      `${rectOps.length}/${graph.nodes.length}`
+    );
+  }
+
+  // --- L2 session: selected session centred, neighbours ±1 hop, subagent edge.
+  {
+    const env = makeGraphEnv();
+    env.state.pickSession('ses_alpha');
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    const node = renderGraph(env, session);
+    const canvas = canvasOf(node);
+    const { graph, layout } = layoutFor(env, session);
+    expect(
+      'L2 session: selected session is the centre at (320,180); neighbours include parent/subagent edges',
+      env.graph.levelOf(session) === 'session' &&
+        layout.points.get('ses_alpha').x === 320 &&
+        layout.points.get('ses_alpha').y === 180 &&
+        graph.nodes.length === 4 &&
+        graph.edges.some(edge => edge.from === 'ses_alpha' && edge.to === 'ses_child' && edge.kind === 'subagent') &&
+        graph.edges.some(edge => edge.from === 'ses_beta' && edge.to === 'ses_gamma'),
+      json(graph.nodes.map(item => item.id))
+    );
+    const rectOps = canvas.props.shapes.filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H);
+    expect(
+      'L2 selected node rect uses selected fill/accent stroke; non-selected uses surface-2/border-base',
+      rectOps.some(
+        op =>
+          op.fill === 'surface-selected' &&
+          op.stroke === 'accent' &&
+          op.strokeWidth === 2 &&
+          approx(op.rect[0], round2(320 - layout.widths.get('ses_alpha') / 2))
+      ) &&
+        rectOps.some(op => op.fill === 'surface-2' && op.stroke === 'border-base' && op.strokeWidth === 1),
+      json(rectOps.map(op => ({ fill: op.fill, stroke: op.stroke })))
+    );
+    expect(
+      'L2 legend reads session and labels are truncated to GRAPH_LABEL_MAX code points',
+      String(findByKey(node, 'graph-legend')?.content).includes('session') &&
+        [...layout.labels.values()].every(label => Array.from(label).length <= core.GRAPH_LABEL_MAX)
+    );
+  }
+
+  // --- click selection (session + workspace), zoomed hit test.
+  {
+    const env = makeGraphEnv();
+    env.state.selectWorkspace('/data/project/alpha');
+    const { layout } = layoutFor(env, undefined);
+    const betaPoint = layout.points.get('ses_beta');
+    clickGraphPoint(env, undefined, betaPoint.x, betaPoint.y);
+    expect(
+      'clicking a session node at L1 picks that session (absolute selection), clearing the workspace',
+      env.state.selected === 'ses_beta' && env.state.selectedWorkspace === null,
+      json({ selected: env.state.selected, workspace: env.state.selectedWorkspace })
+    );
+    const betaSession = { sid: 'ses_beta', workspace: '/data/project/alpha' };
+    const { layout: betaLayout } = layoutFor(env, betaSession);
+    const gammaPoint = betaLayout.points.get('ses_gamma');
+    clickGraphPoint(env, betaSession, gammaPoint.x, gammaPoint.y);
+    expect(
+      'clicking another session node inside L2 switches the selection',
+      env.state.selected === 'ses_gamma',
+      env.state.selected
+    );
+    // workspace node click at global level
+    const globalEnv = makeGraphEnv();
+    const globalCanvas = canvasOf(renderGraph(globalEnv, undefined));
+    const [bx, by, bw, bh] = globalCanvas.props.viewBox;
+    const globalLayout = layoutFor(globalEnv, undefined).layout;
+    const alphaPoint = globalLayout.points.get('/data/project/alpha');
+    const workspaceEvent = {
+      kind: 'pointer',
+      button: 'left',
+      nx: (alphaPoint.x - bx) / bw,
+      ny: (alphaPoint.y - by) / bh
+    };
+    globalCanvas.props.onPointerDown({ ...workspaceEvent, kind: 'pointer-down' });
+    globalCanvas.props.onPointerUp({ ...workspaceEvent, kind: 'pointer-up' });
+    expect(
+      'clicking a workspace node at L0 selects that workspace',
+      globalEnv.state.selectedWorkspace === '/data/project/alpha' && globalEnv.state.selected === null,
+      json({ ws: globalEnv.state.selectedWorkspace, sid: globalEnv.state.selected })
+    );
+    // blank click selects nothing
+    const beforeSel = { selected: globalEnv.state.selected, ws: globalEnv.state.selectedWorkspace };
+    const blank = { kind: 'pointer', button: 'left', nx: 0.02, ny: 0.98 };
+    globalCanvas.props.onPointerDown({ ...blank, kind: 'pointer-down' });
+    globalCanvas.props.onPointerUp({ ...blank, kind: 'pointer-up' });
+    expect(
+      'clicking blank canvas does not change the selection',
+      globalEnv.state.selected === beforeSel.selected &&
+        globalEnv.state.selectedWorkspace === beforeSel.ws
+    );
+  }
+
+  // --- zoom (pointer-anchored, clamped), pan (clamped), hit test after zoom.
+  {
+    const env = makeGraphEnv();
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    env.state.pickSession('ses_alpha');
+    let node = renderGraph(env, session);
+    let canvas = canvasOf(node);
+    canvas.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.75, ny: 0.25 });
+    node = renderGraph(env, session);
+    canvas = canvasOf(node);
+    const zoomed = canvas.props.viewBox;
+    const anchorX = zoomed[0] + 0.75 * zoomed[2];
+    const anchorY = zoomed[1] + 0.25 * zoomed[3];
+    expect(
+      'wheel up zooms in around the pointer (viewBox shrinks, anchor graph point fixed)',
+      env.graph.zoom > 1 &&
+        zoomed[2] < 640 &&
+        zoomed[3] < 360 &&
+        approx(anchorX, 480, 1) &&
+        approx(anchorY, 90, 1),
+      json({ zoom: env.graph.zoom, viewBox: zoomed, anchorX, anchorY })
+    );
+    const { layout } = layoutFor(env, session);
+    const pointBefore = canvas.props.shapes
+      .filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H)
+      .map(op => json(op.rect));
+    expect(
+      'zoom did not move node geometry (only the viewBox changed)',
+      pointBefore.every(rect => json(rect).length > 2) &&
+        canvas.props.shapes
+          .filter(op => op.kind === 'rect' && op.rect[3] === core.GRAPH_BOX_H)
+          .some(op => approx(op.rect[0], round2(layout.points.get('ses_alpha').x - layout.widths.get('ses_alpha') / 2)))
+    );
+    // zoom clamps at 2.5 and 0.6
+    for (let index = 0; index < 40; index += 1) {
+      canvas.props.onScroll({ kind: 'scroll', dy: -100, nx: 0.5, ny: 0.5 });
+    }
+    const top = { zoom: env.graph.zoom, box: canvasOf(renderGraph(env, session)).props.viewBox };
+    for (let index = 0; index < 80; index += 1) {
+      canvas.props.onScroll({ kind: 'scroll', dy: 100, nx: 0.5, ny: 0.5 });
+    }
+    const bottom = { zoom: env.graph.zoom, box: canvasOf(renderGraph(env, session)).props.viewBox };
+    expect(
+      'zoom range clamps at 2.5× (256×144 viewBox) and 0.6× (1066.67×600, x −213.33)',
+      top.zoom === 2.5 &&
+        approx(top.box[2], 256) &&
+        approx(top.box[3], 144) &&
+        bottom.zoom === 0.6 &&
+        approx(bottom.box[2], 1066.67) &&
+        approx(bottom.box[3], 600) &&
+        approx(bottom.box[0], -213.33),
+      json({ top, bottom })
+    );
+
+    // reset via double-click on blank canvas, then drag pan.
+    const resetEnv = makeGraphEnv();
+    resetEnv.state.pickSession('ses_alpha');
+    let resetCanvas = canvasOf(renderGraph(resetEnv, session));
+    resetCanvas.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.5, ny: 0.5 });
+    resetCanvas = canvasOf(renderGraph(resetEnv, session));
+    const blankDown = { kind: 'pointer', button: 'left', nx: 0.02, ny: 0.98 };
+    resetCanvas.props.onPointerDown({ ...blankDown, kind: 'pointer-down' });
+    resetCanvas.props.onPointerUp({ ...blankDown, kind: 'pointer-up' });
+    resetCanvas.props.onPointerDown({ ...blankDown, kind: 'pointer-down' });
+    resetCanvas.props.onPointerUp({ ...blankDown, kind: 'pointer-up' });
+    const afterReset = canvasOf(renderGraph(resetEnv, session)).props.viewBox;
+    expect(
+      'double-clicking blank canvas resets to 1× and pan 0 (viewBox 0 0 640 360)',
+      resetEnv.graph.zoom === 1 &&
+        resetEnv.graph.pan.x === 0 &&
+        resetEnv.graph.pan.y === 0 &&
+        json(afterReset) === json([0, 0, 640, 360]),
+      json({ zoom: resetEnv.graph.zoom, box: afterReset })
+    );
+
+    // drag blank canvas: drag right pans view left; clamped to −64.
+    resetCanvas.props.onPointerDown({ kind: 'pointer-down', button: 'left', nx: 0.02, ny: 0.98 });
+    resetCanvas.props.onPointerMove({ kind: 'pointer-move', nx: 0.95, ny: 0.98, buttons: 1 });
+    resetCanvas.props.onPointerUp({ kind: 'pointer-up', nx: 0.95, ny: 0.98 });
+    const panned = canvasOf(renderGraph(resetEnv, session)).props.viewBox;
+    expect(
+      'dragging the blank canvas pans (over-drag clamped at −64, 10% margin)',
+      approx(panned[0], -64) && approx(resetEnv.graph.pan.x, -64),
+      json({ box: panned, pan: resetEnv.graph.pan })
+    );
+    const reversedCanvas = canvasOf(renderGraph(resetEnv, session));
+    reversedCanvas.props.onPointerDown({ kind: 'pointer-down', button: 'left', nx: 0.98, ny: 0.98 });
+    reversedCanvas.props.onPointerMove({ kind: 'pointer-move', nx: 0.4, ny: 0.98, buttons: 1 });
+    reversedCanvas.props.onPointerUp({ kind: 'pointer-up', nx: 0.4, ny: 0.98 });
+    const pannedBack = canvasOf(renderGraph(resetEnv, session)).props.viewBox;
+    expect(
+      'dragging the other way is clamped at +64 (the view never leaves the canvas)',
+      approx(pannedBack[0], 64) && approx(resetEnv.graph.pan.x, 64),
+      json({ box: pannedBack, pan: resetEnv.graph.pan })
+    );
+
+    // pointerdown on a node is a click, never a pan.
+    const nodeEnv = makeGraphEnv();
+    nodeEnv.state.pickSession('ses_alpha');
+    const nodeCanvas = canvasOf(renderGraph(nodeEnv, session));
+    const beforePan = { ...nodeEnv.graph.pan };
+    const alphaPoint = layoutFor(nodeEnv, session).layout.points.get('ses_alpha');
+    const [vx, vy, vw, vh] = nodeCanvas.props.viewBox;
+    const onNode = {
+      kind: 'pointer',
+      button: 'left',
+      nx: (alphaPoint.x - vx) / vw,
+      ny: (alphaPoint.y - vy) / vh
+    };
+    nodeCanvas.props.onPointerDown({ ...onNode, kind: 'pointer-down' });
+    nodeCanvas.props.onPointerMove({ ...onNode, kind: 'pointer-move', nx: 0.95, ny: 0.1, buttons: 1 });
+    nodeCanvas.props.onPointerUp({ ...onNode, kind: 'pointer-up', nx: 0.95, ny: 0.1 });
+    expect(
+      'pointerdown on a node is a click, not a pan (view stays put)',
+      nodeEnv.graph.pan.x === beforePan.x && nodeEnv.graph.pan.y === beforePan.y,
+      json(nodeEnv.graph.pan)
+    );
+
+    // after zooming, clicking a node still selects it (viewBox-mapped hit test).
+    const hitEnv = makeGraphEnv();
+    hitEnv.state.pickSession('ses_alpha');
+    let hitCanvas = canvasOf(renderGraph(hitEnv, session));
+    hitCanvas.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.5, ny: 0.5 });
+    hitCanvas = canvasOf(renderGraph(hitEnv, session));
+    const child = layoutFor(hitEnv, session).layout.points.get('ses_child');
+    const [hx, hy, hw, hh] = hitCanvas.props.viewBox;
+    const childEvent = {
+      kind: 'pointer',
+      button: 'left',
+      nx: (child.x - hx) / hw,
+      ny: (child.y - hy) / hh
+    };
+    hitCanvas.props.onPointerDown({ ...childEvent, kind: 'pointer-down' });
+    hitCanvas.props.onPointerUp({ ...childEvent, kind: 'pointer-up' });
+    expect(
+      'after zooming, the normalised pointer hit test still selects the right node',
+      hitEnv.graph.zoom > 1 && hitEnv.state.selected === 'ses_child',
+      json({ zoom: hitEnv.graph.zoom, selected: hitEnv.state.selected })
+    );
+  }
+
+  // --- collapse badge: one-hop fold, +N, state survives a poll.
+  {
+    const env = makeGraphEnv();
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    env.state.pickSession('ses_alpha');
+    const { layout } = layoutFor(env, session);
+    const alphaPoint = layout.points.get('ses_alpha');
+    const alphaWidth = layout.widths.get('ses_alpha');
+    const badgeX = alphaPoint.x + alphaWidth / 2 - core.GRAPH_BADGE_W - 2 + 5;
+    const badgeY = alphaPoint.y;
+    clickGraphPoint(env, session, badgeX, badgeY);
+    const collapsedNode = renderGraph(env, session);
+    const collapsedCanvas = canvasOf(collapsedNode);
+    const collapsedLabels = collapsedCanvas.children
+      .filter(child => String(child.props?.key ?? '').startsWith('graph-label:'))
+      .map(child => child.props.key);
+    expect(
+      'clicking the ▸/▾ badge folds one hop (only-reachable neighbours vanish; nodes kept by an expanded neighbour stay)',
+      env.graph.collapsed.has('ses_alpha') &&
+        collapsedLabels.includes('graph-label:ses_alpha') &&
+        !collapsedLabels.includes('graph-label:ses_child') &&
+        collapsedLabels.includes('graph-label:ses_beta') &&
+        collapsedLabels.includes('graph-label:ses_gamma') &&
+        collapsedCanvas.props.shapes.some(
+          op => op.kind === 'polyline' && op.points.length === 3
+        ),
+      json(collapsedLabels)
+    );
+    // badge renders a chevron polyline; the folded one points right.
+    const chevron = collapsedCanvas.props.shapes.find(op => op.kind === 'polyline');
+    expect(
+      'collapsed chevron is the right-pointing triangle polyline',
+      chevron && chevron.points.length === 3 && chevron.points[1][0] > chevron.points[0][0],
+      json(chevron?.points)
+    );
+    // poll replaces the snapshot: collapse survives; second badge click restores.
+    env.store.set({ data: clone(graphSnapshot()), at: NOW + 2000 });
+    const afterPoll = canvasOf(renderGraph(env, session));
+    const afterPollLabels = afterPoll.children
+      .filter(child => String(child.props?.key ?? '').startsWith('graph-label:'))
+      .map(child => child.props.key);
+    expect(
+      'a 2 s poll does not unfold the collapsed node',
+      env.graph.collapsed.has('ses_alpha') &&
+        afterPollLabels.includes('graph-label:ses_alpha') &&
+        !afterPollLabels.includes('graph-label:ses_child'),
+      json(afterPollLabels)
+    );
+    clickGraphPoint(env, session, badgeX, badgeY);
+    const restored = canvasOf(renderGraph(env, session));
+    const restoredLabels = restored.children
+      .filter(child => String(child.props?.key ?? '').startsWith('graph-label:'))
+      .map(child => child.props.key);
+    expect(
+      'clicking the badge again restores the folded neighbours',
+      !env.graph.collapsed.has('ses_alpha') &&
+        restoredLabels.includes('graph-label:ses_child') &&
+        restoredLabels.includes('graph-label:ses_beta') &&
+        restoredLabels.includes('graph-label:ses_gamma'),
+      json(restoredLabels)
+    );
+  }
+
+  // --- hover highlights node + adjacent edges.
+  {
+    const env = makeGraphEnv();
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    env.state.pickSession('ses_alpha');
+    let canvas = canvasOf(renderGraph(env, session));
+    const { layout } = layoutFor(env, session);
+    const alphaPoint = layout.points.get('ses_alpha');
+    const [bx, by, bw, bh] = canvas.props.viewBox;
+    canvas.props.onPointerMove({
+      kind: 'pointer-move',
+      nx: (alphaPoint.x - bx) / bw,
+      ny: (alphaPoint.y - by) / bh
+    });
+    canvas = canvasOf(renderGraph(env, session));
+    const activeEdge = op => op.kind === 'line' && op.width === 2 && op.color === 'accent';
+    const activeCount = canvas.props.shapes.filter(activeEdge).length;
+    const betaGamma = canvas.props.shapes.find(
+      op =>
+        op.kind === 'line' &&
+        approx(op.from[0], layout.points.get('ses_beta').x) &&
+        approx(op.from[1], layout.points.get('ses_beta').y) &&
+        approx(op.to[0], layout.points.get('ses_gamma').x) &&
+        approx(op.to[1], layout.points.get('ses_gamma').y)
+    );
+    expect(
+      'hovering a node highlights its adjacent edges (accent + width 2), not unrelated edges',
+      env.graph.hovered === 'ses_alpha' &&
+        activeCount === 4 &&
+        betaGamma &&
+        betaGamma.width === 1.2,
+      json({ hovered: env.graph.hovered, activeCount })
+    );
+    // hover state survives a poll (local memory)
+    env.store.set({ data: clone(graphSnapshot()), at: NOW + 2000 });
+    expect(
+      'hover state is window-local and survives a snapshot poll',
+      env.graph.hovered === 'ses_alpha'
+    );
+    // pointer outside clears hover via canvas onHover(false)
+    canvas.props.onHover({ kind: 'hover', entered: false });
+    expect('canvas onHover(entered:false) clears the hover highlight', env.graph.hovered === null);
+    // label hover highlights too
+    const label = canvas.children.find(child => child.props?.key === 'graph-label:ses_child');
+    label.props.onHover({ kind: 'hover', entered: true });
+    expect('hovering a label overlay highlights its node', env.graph.hovered === 'ses_child');
+    label.props.onHover({ kind: 'hover', entered: false });
+    expect('leaving the label clears the hover highlight', env.graph.hovered === null);
+  }
+
+  // --- zoom/pan survive a poll.
+  {
+    const env = makeGraphEnv();
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    env.state.pickSession('ses_alpha');
+    const canvas = canvasOf(renderGraph(env, session));
+    canvas.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.5, ny: 0.5 });
+    const zoomedBox = canvasOf(renderGraph(env, session)).props.viewBox;
+    env.store.set({ data: clone(graphSnapshot()), at: NOW + 2000 });
+    const afterPoll = canvasOf(renderGraph(env, session)).props.viewBox;
+    expect(
+      'a 2 s poll keeps the zoom/pan (view state never becomes snapshot data)',
+      env.graph.zoom > 1 && json(afterPoll) === json(zoomedBox),
+      json({ zoomedBox, afterPoll })
+    );
+  }
+
+  // --- empty graph + truncated +N.
+  {
+    const emptyEnv = makeGraphEnv({
+      snapshot: { ...emptySnapshot({ at: NOW }), actions: true }
+    });
+    const emptyNode = renderGraph(emptyEnv, undefined);
+    expect(
+      'empty graph shows `graph.empty` and no canvas',
+      findByKey(emptyNode, 'graph-empty') &&
+        String(findByKey(emptyNode, 'graph-empty').content) === 'No relations to draw.' &&
+        !canvasOf(emptyNode)
+    );
+
+    const truncEnv = makeGraphEnv({ snapshot: truncatedSnapshot() });
+    const truncSession = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    truncEnv.state.pickSession('ses_alpha');
+    const truncNode = renderGraph(truncEnv, truncSession);
+    const { graph, layout } = layoutFor(truncEnv, truncSession);
+    const more = findByKey(truncNode, 'graph-more');
+    expect(
+      'session graph caps at GRAPH_NODE_LIMIT=8 and prints +N for the dropped nodes',
+      graph.nodes.length === 8 &&
+        graph.truncated === 3 &&
+        more &&
+        more.props.text === '+3' &&
+        String(more.props.help).includes('3 more node(s) not shown') &&
+        layout.points.size === 8,
+      json({ nodes: graph.nodes.length, truncated: graph.truncated, more: more?.props })
+    );
+  }
+
+  // --- graph memo stability + version changes.
+  {
+    const env = makeGraphEnv();
+    const session = { sid: 'ses_alpha', workspace: '/data/project/alpha' };
+    env.state.pickSession('ses_alpha');
+    const view = createFakeView();
+    const first = renderGraph(env, session, view);
+    const graphMemo1 = view.memoCalls.find(memo => memo.key === 'graph');
+    const second = renderGraph(env, session, view);
+    const graphMemo2 = view.memoCalls.filter(memo => memo.key === 'graph').at(-1);
+    expect(
+      'identical snapshot + view state hits the graph memo (same node identity, not rebuilt)',
+      graphMemo1 && graphMemo1.hit === false && graphMemo2.hit === true && first === second,
+      json({ first: graphMemo1?.hit, second: graphMemo2?.hit })
+    );
+    const versionBefore = env.graph.version(session);
+    const canvas = canvasOf(first);
+    canvas.props.onScroll({ kind: 'scroll', dy: -120, nx: 0.5, ny: 0.5 });
+    const versionZoomed = env.graph.version(session);
+    const third = renderGraph(env, session, view);
+    const graphMemo3 = view.memoCalls.filter(memo => memo.key === 'graph').at(-1);
+    expect(
+      'zoom changes the graph version and rebuilds the memo',
+      versionBefore !== versionZoomed && graphMemo3.hit === false && third !== first,
+      json({ changed: versionBefore !== versionZoomed, hit: graphMemo3.hit })
+    );
+  }
+}
+
+/* ========================================================== 2. ACTIONS ==== */
+
+console.log('\n2. action row (confirm chain / RPC / toast / refresh / fallback)');
+
+const fakeUiA = createFakeUi();
+const loaderA = createLoader({ modules: { '@opencode/ui': fakeUiA.ui } });
+const actionsModule = loaderA.fromRoot('gui/lib/actions.js');
+const i18nA = createFakeI18n('en');
+const actionCore = loaderA.fromRoot('gui/lib/core.js');
+
+function createDialogDouble() {
+  const d = {
+    calls: [],
+    confirm: true,
+    reason: '看板理由：先处理这一单',
+    promptThrows: false,
+    confirmThrows: false
+  };
+  d.service = {
+    PromptAsync: async opts => {
+      d.calls.push({ kind: 'prompt', opts });
+      if (d.promptThrows) throw new Error('prompt failed');
+      return typeof d.reason === 'function' ? d.reason(opts) : d.reason;
+    },
+    ConfirmAsync: async opts => {
+      d.calls.push({ kind: 'confirm', opts });
+      if (d.confirmThrows) throw new Error('confirm failed');
+      return typeof d.confirm === 'function' ? d.confirm(opts) : d.confirm;
+    }
+  };
+  return d;
+}
+
+function actionEnv(options = {}) {
+  const snapshot = options.snapshot === undefined ? graphSnapshot() : options.snapshot;
+  const toasts = [];
+  const rpcCalls = [];
+  let loads = 0;
+  const routed = options.routed === undefined
+    ? fakeSession('ses_alpha', { serverId: 'srv', directory: '/data/project/alpha' })
+    : options.routed;
+  const rpcImpl = options.rpc || (async (rpcId, method, input) =>
+    okResponse({ ok: true, action: method, target: input.target, detail: `${method} ok → ${input.target}` }));
+  const services = {
+    I18n: i18nA.service,
+    Toast: { Show: spec => toasts.push(spec) }
+  };
+  if (options.dialog === undefined) services.Dialog = createDialogDouble().service;
+  else if (options.dialog) services.Dialog = options.dialog.service || options.dialog;
+  const session = routed || fakeSession('ses_alpha', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap = createFakeCtx({
+    session: routed,
+    list: routed ? [routed] : [],
+    services,
+    rpc: async (rpcId, method, input) => {
+      rpcCalls.push({ rpcId, method, input });
+      return await rpcImpl(rpcId, method, input);
+    }
+  });
+  const store = {
+    state: {
+      at: NOW,
+      loading: false,
+      data: snapshot,
+      error: undefined,
+      sourceKey: 'srv\nses_alpha',
+      source: { server: 'srv', session: 'ses_alpha' }
+    },
+    changed: createFakeSignal().signal,
+    load: () => {
+      loads += 1;
+      return Promise.resolve();
+    }
+  };
+  const actions = actionsModule.createActionState(ctxWrap.ctx, { store, t: i18nA.t });
+  return {
+    ctxWrap,
+    store,
+    actions,
+    toasts,
+    rpcCalls,
+    loads: () => loads,
+    dialog: options.dialog,
+    render(session = { sid: 'ses_beta' }, view = createFakeView()) {
+      return actions.render({ view, props: {}, session, deps: {} });
+    }
+  };
+}
+
+function actionButton(root, id) {
+  return findByKey(root, `action:${id}`);
+}
+function actionButtons(root) {
+  const out = [];
+  walk(root, node => {
+    if (node.props?.key && String(node.props.key).startsWith('action:') && node.type === 'button') out.push(node.props.key.slice(7));
+  });
+  return out;
+}
+
+// --- four buttons; every click asks first, then runs the RPC.
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({ dialog });
+  const root = env.render();
+  expect(
+    'renders the four action buttons in fixed order (escalate/freeze/unfreeze/archive) with labels',
+    json(actionButtons(root)) === json(['escalate', 'freeze', 'unfreeze', 'archive']) &&
+      actionButton(root, 'escalate').props.text === 'Escalate' &&
+      actionButton(root, 'archive').props.text === 'Archive' &&
+      actionButton(root, 'archive').props.variant === 'danger' &&
+      actionButton(root, 'escalate').props.variant === 'neutral' &&
+      findByKey(root, 'actions-row')?.props.help === 'Actions (each asks first)',
+    json(actionButtons(root))
+  );
+
+  // escalate: prompt (reason) → confirm → RPC → toast → refresh.
+  press(actionButton(root, 'escalate'));
+  await flush();
+  expect(
+    'escalate asks for the reason (PromptAsync spec fields), then confirms before writing',
+    env.dialog.calls.map(call => call.kind).join(',') === 'prompt,confirm' &&
+      env.dialog.calls[0].opts.title === 'Why now?' &&
+      env.dialog.calls[0].opts.body === 'One line (≤200 chars). Cancel sends nothing.' &&
+      env.dialog.calls[0].opts.initial === 'Escalated from the board' &&
+      env.dialog.calls[0].opts.placeholder === 'e.g. store.ts is blocked, wait for the schema line' &&
+      env.dialog.calls[0].opts.confirmLabel === 'Escalate' &&
+      env.dialog.calls[1].opts.title === 'Escalate ses_beta?' &&
+      env.dialog.calls[1].opts.body === '看板理由：先处理这一单' &&
+      env.dialog.calls[1].opts.confirmLabel === 'Escalate',
+    json(env.dialog.calls.map(call => ({ kind: call.kind, title: call.opts.title })))
+  );
+  expect(
+    'escalate calls RpcAsync collab.state.escalate with target/session/reason',
+    env.rpcCalls.length === 1 &&
+      env.rpcCalls[0].rpcId === 'collab.state' &&
+      env.rpcCalls[0].method === 'escalate' &&
+      json(env.rpcCalls[0].input) === json({ target: 'ses_beta', session: 'ses_alpha', reason: '看板理由：先处理这一单' }),
+    json(env.rpcCalls[0])
+  );
+  expect(
+    'a successful escalate shows a success toast with the server detail and refreshes the store once',
+    env.toasts.length === 1 &&
+      env.toasts[0].title === 'Escalate done' &&
+      env.toasts[0].description === 'escalate ok → ses_beta' &&
+      env.toasts[0].variant === 'success' &&
+      env.loads() === 1,
+    json({ toast: env.toasts[0], loads: env.loads() })
+  );
+
+  // freeze: confirm only, default reason, scope session.
+  env.dialog.calls.length = 0;
+  press(actionButton(env.render(), 'freeze'));
+  await flush();
+  const lastFreeze = env.rpcCalls.at(-1);
+  expect(
+    'freeze confirms (no prompt), sets scope=session and the default freeze reason',
+    env.dialog.calls.length === 1 &&
+      env.dialog.calls[0].kind === 'confirm' &&
+      env.dialog.calls[0].opts.title === 'Freeze ses_beta?' &&
+      env.dialog.calls[0].opts.body === 'Default 30 minutes; it expires by itself. New hand-offs / escalations are refused until then.' &&
+      env.dialog.calls[0].opts.confirmLabel === 'Freeze' &&
+      env.dialog.calls[0].opts.destructive === false &&
+      lastFreeze.method === 'freeze' &&
+      json(lastFreeze.input) ===
+        json({
+          target: 'ses_beta',
+          session: 'ses_alpha',
+          scope: 'session',
+          reason: 'Frozen from the board (30 min)'
+        }),
+    json(lastFreeze)
+  );
+
+  // unfreeze + archive.
+  env.dialog.calls.length = 0;
+  press(actionButton(env.render(), 'unfreeze'));
+  await flush();
+  press(actionButton(env.render(), 'archive'));
+  await flush();
+  const unfreezeCall = env.rpcCalls.at(-2);
+  const archiveCall = env.rpcCalls.at(-1);
+  const archiveConfirm = env.dialog.calls.find(call => call.opts.title === 'Archive ses_beta?');
+  expect(
+    'unfreeze and archive call their RPC methods; archive confirms destructively',
+    unfreezeCall.method === 'unfreeze' &&
+      json(unfreezeCall.input) === json({ target: 'ses_beta', session: 'ses_alpha', scope: 'session' }) &&
+      archiveCall.method === 'archive' &&
+      json(archiveCall.input) === json({ target: 'ses_beta', session: 'ses_alpha' }) &&
+      archiveConfirm &&
+      archiveConfirm.opts.destructive === true &&
+      archiveConfirm.opts.confirmLabel === 'Archive' &&
+      archiveConfirm.opts.body ===
+        'Archive is not delete: the session and its messages stay, and restore brings it back.',
+    json({ unfreeze: unfreezeCall, archive: archiveCall, confirm: archiveConfirm?.opts })
+  );
+  expect(
+    'every successful action refreshes the snapshot store (no new timer)',
+    env.loads() === 4,
+    `${env.loads()} loads`
+  );
+}
+
+// --- cancelling the dialogs writes nothing.
+{
+  const dialog = createDialogDouble();
+  dialog.confirm = false;
+  const env = actionEnv({ dialog });
+  press(actionButton(env.render(), 'archive'));
+  await flush();
+  expect(
+    'cancelling ConfirmAsync writes nothing and does not refresh',
+    env.rpcCalls.length === 0 && env.loads() === 0 && env.toasts.length === 0,
+    json({ rpc: env.rpcCalls, toasts: env.toasts })
+  );
+  dialog.calls.length = 0;
+  dialog.confirm = true;
+  dialog.reason = null;
+  press(actionButton(env.render(), 'escalate'));
+  await flush();
+  expect(
+    'cancelling the reason prompt aborts before confirm and writes nothing',
+    env.dialog.calls.length === 1 &&
+      env.dialog.calls[0].kind === 'prompt' &&
+      env.rpcCalls.length === 0 &&
+      env.loads() === 0,
+    json(env.dialog.calls.map(call => call.kind))
+  );
+}
+
+// --- refusal / thrown RPC / thrown dialog: toast only, panel stays usable.
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      if (method === 'escalate') {
+        return okResponse({
+          ok: false,
+          action: 'escalate',
+          target: input.target,
+          detail: '拒绝加急：目标在 protect 名单内'
+        });
+      }
+      if (method === 'freeze') throw new Error('server unreachable (rpc rejected)');
+      return okResponse({ ok: true, action: method, target: input.target, detail: `${method} ok → ${input.target}` });
+    }
+  });
+  press(actionButton(env.render(), 'escalate'));
+  await flush();
+  expect(
+    'an ok:false receipt shows an error toast with the server reason and does NOT refresh',
+    env.toasts.at(-1)?.title === 'Escalate failed' &&
+      env.toasts.at(-1)?.description === '拒绝加急：目标在 protect 名单内' &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 0,
+    json(env.toasts.at(-1))
+  );
+  press(actionButton(env.render(), 'freeze'));
+  await flush();
+  expect(
+    'a thrown RPC shows an error toast with the message and does not refresh',
+    env.toasts.at(-1)?.title === 'Freeze failed' &&
+      /server unreachable/.test(String(env.toasts.at(-1)?.description ?? '')) &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 0,
+    json(env.toasts.at(-1))
+  );
+  press(actionButton(env.render(), 'archive'));
+  await flush();
+  expect(
+    'the panel stays usable after failures (next action succeeds)',
+    env.toasts.at(-1)?.variant === 'success' && env.loads() === 1,
+    json(env.toasts.at(-1))
+  );
+  dialog.promptThrows = true;
+  env.toasts.length = 0;
+  press(actionButton(env.render(), 'escalate'));
+  await flush();
+  expect(
+    'a thrown dialog prompt shows an error toast and clears the arm',
+    env.toasts.length === 1 &&
+      env.toasts[0].title === 'Escalate' &&
+      env.toasts[0].description === 'prompt failed' &&
+      env.toasts[0].variant === 'error' &&
+      env.actions.armed === null,
+    json(env.toasts[0])
+  );
+  dialog.promptThrows = false;
+  dialog.confirmThrows = true;
+  env.toasts.length = 0;
+  press(actionButton(env.render(), 'freeze'));
+  await flush();
+  expect(
+    'a thrown dialog confirm shows an error toast with the label as title',
+    env.toasts.length === 1 &&
+      env.toasts[0].title === 'Freeze' &&
+      env.toasts[0].description === 'confirm failed' &&
+      env.toasts[0].variant === 'error',
+    json(env.toasts[0])
+  );
+}
+
+// --- busy guard: single flight, buttons disabled + working text.
+{
+  const dialog = createDialogDouble();
+  const gate = deferred();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      await gate.promise;
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'done' });
+    }
+  });
+  press(actionButton(env.render(), 'archive'));
+  await flush();
+  expect(
+    'while the write is in flight: busy set, buttons disabled, `working…` shown',
+    env.actions.busy === 'archive' &&
+      (() => {
+        const root = env.render();
+        return (
+          actionButton(root, 'archive').props.disabled === true &&
+          actionButton(root, 'escalate').props.disabled === true &&
+          findByKey(root, 'action-running')?.content === 'working…'
+        );
+      })(),
+    json({ busy: env.actions.busy })
+  );
+  // a second press while busy does nothing (even a different action)
+  press(actionButton(env.render(), 'freeze'));
+  await flush();
+  expect('a click while busy sends no second RPC (single flight)', env.rpcCalls.length === 1, `${env.rpcCalls.length} calls`);
+  gate.resolve();
+  await flush();
+  expect(
+    'when the write finishes the row clears busy and re-enables its buttons',
+    env.actions.busy === null &&
+      (() => {
+        const root = env.render();
+        return actionButton(root, 'archive').props.disabled === false && !findByKey(root, 'action-running');
+      })(),
+    json({ busy: env.actions.busy })
+  );
+}
+
+// --- actions:false hides the row; no RPC is attempted.
+{
+  const snapshot = graphSnapshot();
+  snapshot.actions = false;
+  const env = actionEnv({ snapshot });
+  const root = env.render();
+  expect(
+    'snapshot actions:false renders no action row (and sends no RPC)',
+    root === null && env.rpcCalls.length === 0,
+    json(root)
+  );
+}
+
+// --- no dialog service → two-click arm fallback (per action+session).
+{
+  const env = actionEnv({ dialog: null });
+  const firstPress = actionButton(env.render({ sid: 'ses_beta' }), 'escalate');
+  press(firstPress);
+  await flush();
+  expect(
+    'without a dialog service the first click only arms (0 writes) and shows the arm hint toast',
+    env.rpcCalls.length === 0 &&
+      env.actions.armed &&
+      env.actions.armed.id === 'escalate' &&
+      env.actions.armed.sid === 'ses_beta' &&
+      env.toasts.length === 1 &&
+      env.toasts[0].title === 'Escalate' &&
+      env.toasts[0].variant === 'default' &&
+      /click the same button again/.test(env.toasts[0].description),
+    json({ armed: env.actions.armed, toast: env.toasts[0] })
+  );
+  const armedRoot = env.render({ sid: 'ses_beta' });
+  expect(
+    'the armed button label reads `Click again: Escalate`',
+    actionButton(armedRoot, 'escalate').props.text === 'Click again: Escalate' &&
+      actionButton(armedRoot, 'freeze').props.text === 'Freeze',
+    actionButton(armedRoot, 'escalate').props.text
+  );
+  press(actionButton(armedRoot, 'escalate'));
+  await flush();
+  expect(
+    'the second click runs escalate with the default one-line reason and clears the arm',
+    env.rpcCalls.length === 1 &&
+      env.rpcCalls[0].method === 'escalate' &&
+      json(env.rpcCalls[0].input) ===
+        json({ target: 'ses_beta', session: 'ses_alpha', reason: 'Escalated from the board' }) &&
+      env.actions.armed === null,
+    json(env.rpcCalls[0])
+  );
+
+  // switching selection clears the arm; switching back must not resurrect it.
+  env.rpcCalls.length = 0;
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'freeze'));
+  await flush();
+  const armedOnBeta = env.actions.armed && env.actions.armed.id === 'freeze' && env.actions.armed.sid === 'ses_beta';
+  env.render({ sid: 'ses_alpha' });
+  const cleared = env.actions.armed === null;
+  const backRoot = env.render({ sid: 'ses_beta' });
+  expect(
+    'switching selection clears the arm and returning does not resurrect it',
+    armedOnBeta &&
+      cleared &&
+      actionButton(backRoot, 'freeze').props.text === 'Freeze' &&
+      env.rpcCalls.length === 0,
+    json({ armedOnBeta, cleared, label: actionButton(backRoot, 'freeze').props.text })
+  );
+  press(actionButton(backRoot, 'freeze'));
+  await flush();
+  expect(
+    'after the selection round-trip one click only re-arms on the new session',
+    env.rpcCalls.length === 0 && env.actions.armed && env.actions.armed.sid === 'ses_beta'
+  );
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'freeze'));
+  await flush();
+  expect(
+    'the second click executes freeze against the captured session',
+    env.rpcCalls.length === 1 &&
+      env.rpcCalls[0].method === 'freeze' &&
+      json(env.rpcCalls[0].input) ===
+        json({
+          target: 'ses_beta',
+          session: 'ses_alpha',
+          scope: 'session',
+          reason: 'Frozen from the board (30 min)'
+        }),
+    json(env.rpcCalls[0])
+  );
+}
+
+// --- routed session is optional in the action input base.
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({ dialog, routed: null });
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'archive'));
+  await flush();
+  expect(
+    'with no routed session the input omits `session` (target still captured)',
+    env.rpcCalls.length === 1 && json(env.rpcCalls[0].input) === json({ target: 'ses_beta' }),
+    json(env.rpcCalls[0])
+  );
+}
+
+// --- action memo stability: unchanged state hits, arming/busy rebuild.
+{
+  const env = actionEnv({ dialog: null });
+  const view = createFakeView();
+  const session = { sid: 'ses_beta' };
+  const first = env.render(session, view);
+  const memo1 = view.memoCalls.find(memo => memo.key === 'actions:ses_beta');
+  const second = env.render(session, view);
+  const memo2 = view.memoCalls.filter(memo => memo.key === 'actions:ses_beta').at(-1);
+  press(actionButton(second, 'escalate'));
+  await flush();
+  const third = env.render(session, view);
+  const memo3 = view.memoCalls.filter(memo => memo.key === 'actions:ses_beta').at(-1);
+  expect(
+    'action row memo hits when unchanged and rebuilds when the arm state changes (label updates)',
+    memo1.hit === false &&
+      memo2.hit === true &&
+      first === second &&
+      memo3.hit === false &&
+      third !== second &&
+      actionButton(third, 'escalate').props.text === 'Click again: Escalate',
+    json({ m1: memo1.hit, m2: memo2.hit, m3: memo3.hit, label: actionButton(third, 'escalate')?.props?.text })
+  );
+}
+
+// --- selection captured before await: selection switch cannot retarget a write.
+{
+  const dialog = createDialogDouble();
+  const gate = deferred();
+  dialog.confirm = async () => {
+    await gate.promise;
+    return true;
+  };
+  const env = actionEnv({ dialog });
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'archive'));
+  await flush();
+  // dialog is pending; user switches to alpha
+  env.render({ sid: 'ses_alpha' });
+  gate.resolve();
+  await flush();
+  expect(
+    'a write that was confirmed after switching selection targets the session captured at click time',
+    env.rpcCalls.length === 1 && env.rpcCalls[0].input.target === 'ses_beta',
+    json(env.rpcCalls[0])
+  );
+}
+
+/* ============================================== 3. PANEL INTEGRATION ======= */
+
+console.log('\n3. panel integration + stable-row memo across polls');
+{
+  const fakeUi = createFakeUi();
+  const loader = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi.ui
+    }
+  });
+  const i18n = createFakeI18n('en');
+  const toasts = [];
+  const services = {
+    I18n: i18n.service,
+    Layout: { OpenPanel: () => {}, PanelState: () => 'closed' },
+    Toast: { Show: spec => toasts.push(spec) },
+    Tabs: { Open: () => 'tab_1' },
+    System: { CopyText: () => {} },
+    App: { Version: '2.6.4', Platform: 'linux' },
+    Dialog: {
+      ConfirmAsync: async () => true,
+      PromptAsync: async () => 'reason'
+    }
+  };
+  const snapshot = graphSnapshot();
+  snapshot.sessions[0].contract = {
+    mission: { oneLine: '排钟 B4 接线', state: 'active', confirmed: true },
+    todos: { open: 1, blocked: 0, suspended: 0, drifted: 0 }
+  };
+  const routed = fakeSession('ses_alpha', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap = createFakeCtx({
+    session: routed,
+    list: [routed],
+    services,
+    rpc: async () => okResponse(snapshot)
+  });
+  loader.fromRoot('gui/init.js').setup(ctxWrap.ctx);
+  await flush();
+  const panelSpec = ctxWrap.registrations.find(item => item.kind === 'panel').spec;
+  const props = { sessionId: 'ses_alpha', placement: 'side', width: 900, height: 720 };
+  const view = createFakeView();
+  const first = panelSpec.render(view, props);
+  expect(
+    'with no selection the detail pane renders the global graph level',
+    findByKey(first, 'graph-canvas') &&
+      String(findByKey(first, 'graph-legend')?.content).includes('global')
+  );
+
+  // select alpha via panel state: click the session row
+  const row = findByKey(first, 'session-row:ses_alpha');
+  press(row);
+  const second = panelSpec.render(view, props);
+  const detail2 = findByKey(second, 'detail');
+  const childKeys2 = (detail2?.children ?? []).map(child => child?.props?.key).filter(Boolean);
+  expect(
+    'selecting a session switches the detail to header → contract → graph → actions → items',
+    json(childKeys2) === json(['detail-header', 'slot-contract', 'slot-graph', 'slot-actions', 'detail-items']),
+    json(childKeys2)
+  );
+  expect(
+    'panel renders the graph canvas and the four action buttons from the shared store',
+    findByKey(second, 'graph-canvas') &&
+      actionButtons(second).length === 4 &&
+      String(findByKey(second, 'graph-legend')?.content).includes('session'),
+    json(actionButtons(second))
+  );
+  const canvasNode = findByKey(second, 'graph-canvas');
+  const detailMemoFirst = view.memoCalls.filter(memo => memo.key === 'detail').at(-1);
+  // identical snapshot poll: detail memo hits, canvas node identity is reused.
+  ctxWrap.serverService.calls.length; // touch
+  // Re-fetch the store through a fresh render after replacing store data is not
+  // directly available; instead render the same view/props again with unchanged data.
+  const third = panelSpec.render(view, props);
+  const detailMemoSecond = view.memoCalls.filter(memo => memo.key === 'detail').at(-1);
+  expect(
+    're-rendering with unchanged data hits the detail memo and keeps the canvas node identity (no row rebuild)',
+    detailMemoSecond &&
+      detailMemoSecond.hit === true &&
+      findByKey(third, 'graph-canvas') === canvasNode,
+    json({ firstHit: detailMemoFirst?.hit, secondHit: detailMemoSecond?.hit })
+  );
+
+  // zoom the canvas via the rendered handler: the graph slot version changes →
+  // the detail memo misses and the canvas viewBox updates.
+  canvasNode.props.onScroll({ kind: 'scroll', dy: -200, nx: 0.5, ny: 0.5 });
+  const fourth = panelSpec.render(view, props);
+  const detailMemoZoom = view.memoCalls.filter(memo => memo.key === 'detail').at(-1);
+  const zoomedCanvas = findByKey(fourth, 'graph-canvas');
+  expect(
+    'a graph interaction (zoom) changes the slot version so the detail memo rebuilds with the new viewBox',
+    detailMemoZoom.hit === false &&
+      zoomedCanvas !== canvasNode &&
+      zoomedCanvas.props.viewBox[2] < 640,
+    json({ hit: detailMemoZoom.hit, viewBox: zoomedCanvas?.props?.viewBox })
+  );
+
+  // action press through the panel: confirm → RPC → toast → refresh (store load)
+  const actionButtonNode = actionButton(fourth, 'archive');
+  press(actionButtonNode);
+  await flush();
+  expect(
+    'pressing an action button from the panel issues collab.state.archive for the selected session',
+    ctxWrap.serverService.calls.some(
+      call => call.rpcId === 'collab.state' && call.method === 'archive' && call.input.target === 'ses_alpha'
+    ) && toasts.some(toast => toast.title === 'Archive done' && toast.variant === 'success'),
+    json({
+      calls: ctxWrap.serverService.calls.map(call => call.method),
+      toast: toasts.at(-1)
+    })
+  );
+  ctxWrap.dispose();
+}
+
+/* ------------------------------------------------------------------ summary */
+
+const failed = checks.filter(check => !check.ok);
+console.log(`\n=== ${checks.length - failed.length}/${checks.length} checks passed`);
+if (failed.length) {
+  for (const check of failed) console.log(`FAIL: ${check.title}`);
+  process.exit(1);
+}
+process.exit(0);
