@@ -65,6 +65,7 @@
   "command.description": "只读：资源租约 / 未闭环交接 / 受保护目标队列",
   "command.group": "Collab",
   "header.counts": "持有 {{held}} · 排队 {{waiting}} · 待受保护 {{protected}} · 宿主排队 {{host}}",
+  "header.na": "n/a",
   "header.title": "协作状态 — 打开面板",
   "header.unreachable": "collab: n/a",
   "row.copyHint": "点击复制会话 id",

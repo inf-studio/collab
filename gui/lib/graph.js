@@ -20,19 +20,29 @@
 // edges. The canvas has no DOM: pointer coordinates arrive as normalised
 // `nx`/`ny` (and logical points in `x`/`y`), scroll as `dx`/`dy`.
 //
-// The canvas is drawn at a fixed 320×180 points (`CANVAS_W`/`CANVAS_H`) so the
-// 640×360 logical view maps exactly 1:2 at 1× zoom; node labels are overlay
-// children pinned in those same points and follow the viewBox as it zooms and
-// pans. Geometry (edges, node boxes, fold badges) is drawn as `CanvasOp`s.
+// The canvas size follows the panel width (`canvasSizeOf(props)`): a narrow
+// panel uses the full content width, a wide one subtracts the 320 px sidebar
+// and the 12 px split gap; the width is clamped to 180–560 points at 16:9
+// (same ratio as GRAPH_VIEW 640×360). Node labels are overlay children pinned
+// in canvas points and scale with the canvas (font ≈ 9 × min(scaleX, scaleY)).
+// Geometry (edges, node boxes, fold badges) is drawn as `CanvasOp`s.
 'use strict';
 
 const ui = require('@opencode/ui');
 const core = require('./core.js');
 const fmt = require('./format.js');
 
-/** Fixed canvas element size in logical points (16:9, matches GRAPH_VIEW / 2). */
-const CANVAS_W = 320;
-const CANVAS_H = 180;
+/** Default panel width when PanelProps carries no usable `width`. */
+const DEFAULT_PANEL_WIDTH = 720;
+/** Root horizontal padding (pad 10 left + right). */
+const PANEL_PAD_X = 20;
+/** Wide-layout sidebar width + split gap (`w: 320` in panel.js, `gap: 12`). */
+const SIDEBAR_W = 320;
+const SPLIT_GAP = 12;
+/** Narrow breakpoint matching panel.js (`max-width: 640px`). */
+const NARROW_MAX_WIDTH = 640;
+const MIN_CANVAS_W = 180;
+const MAX_CANVAS_W = 560;
 /** Normalised pointer travel (in canvas shares) that turns a press into a drag. */
 const DRAG_THRESHOLD = 0.02;
 /** Double-click on blank canvas (two presses inside this window + radius). */
@@ -49,8 +59,25 @@ function round2(value) {
   return Math.round(value * 100) / 100;
 }
 
-/** @param {unknown} event @returns {{ nx: number, ny: number }} */
-function normalized(event) {
+/**
+ * Canvas size in logical points derived from PanelProps. Wide layouts subtract
+ * the sidebar and split gap; narrow/mobile layouts use the full content width.
+ * @param {any} props
+ * @returns {{ w: number, h: number }}
+ */
+function canvasSizeOf(props) {
+  const raw = props && typeof props === 'object' ? Number(props.width) : NaN;
+  const panelWidth = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_PANEL_WIDTH;
+  const narrow =
+    Boolean(props && props.placement === 'mobile') || panelWidth <= NARROW_MAX_WIDTH;
+  const contentWidth = Math.max(0, panelWidth - PANEL_PAD_X);
+  const detailWidth = narrow ? contentWidth : contentWidth - SIDEBAR_W - SPLIT_GAP;
+  const w = Math.round(clamp(detailWidth, MIN_CANVAS_W, MAX_CANVAS_W));
+  return { w, h: Math.round((w * 9) / 16) };
+}
+
+/** @param {unknown} event @param {number} width @param {number} height @returns {{ nx: number, ny: number }} */
+function normalized(event, width, height) {
   const e = event && typeof event === 'object' ? /** @type {any} */ (event) : {};
   if (
     typeof e.nx === 'number' &&
@@ -60,11 +87,13 @@ function normalized(event) {
   ) {
     return { nx: clamp(e.nx, 0, 1), ny: clamp(e.ny, 0, 1) };
   }
-  const width = Number(e.width) > 0 ? Number(e.width) : CANVAS_W;
-  const height = Number(e.height) > 0 ? Number(e.height) : CANVAS_H;
+  const fallbackW = Number(width) > 0 ? Number(width) : 1;
+  const fallbackH = Number(height) > 0 ? Number(height) : 1;
+  const eventWidth = Number(e.width) > 0 ? Number(e.width) : fallbackW;
+  const eventHeight = Number(e.height) > 0 ? Number(e.height) : fallbackH;
   return {
-    nx: clamp((Number(e.x) || 0) / width, 0, 1),
-    ny: clamp((Number(e.y) || 0) / height, 0, 1)
+    nx: clamp((Number(e.x) || 0) / eventWidth, 0, 1),
+    ny: clamp((Number(e.y) || 0) / eventHeight, 0, 1)
   };
 }
 
@@ -176,9 +205,10 @@ function createGraphState(ctx, deps) {
     return { data, sel, graph, hidden, nodes, edges, layout };
   }
 
-  /** @param {any} session */
-  function version(session) {
+  /** @param {any} session @param {any} [props] */
+  function version(session, props) {
     const d = derive(session);
+    const size = canvasSizeOf(props);
     return fmt.versionOf([
       'graph',
       d.sel.level,
@@ -194,6 +224,8 @@ function createGraphState(ctx, deps) {
       Math.round(localState.pan.y * 10) / 10,
       localState.hovered,
       localState.dragging,
+      size.w,
+      size.h,
       fmt.localeKey(ctx),
       t('panel.global')
     ]);
@@ -233,18 +265,22 @@ function createGraphState(ctx, deps) {
    */
   function render(entry) {
     const v = entry ? entry.view : undefined;
+    const props = entry ? entry.props : undefined;
     const session = entry ? entry.session : undefined;
-    const fingerprint = version(session);
-    const build = () => buildNode(session);
+    const fingerprint = version(session, props);
+    const build = () => buildNode(session, props);
     return v && typeof v.Memo === 'function' ? v.Memo('graph', fingerprint, build) : build();
   }
 
-  /** @param {any} session */
-  function buildNode(session) {
+  /** @param {any} session @param {any} [props] */
+  function buildNode(session, props) {
     const d = derive(session);
+    const size = canvasSizeOf(props);
+    const canvasW = size.w;
+    const canvasH = size.h;
     const box = core.viewBoxOf(localState.zoom, localState.pan);
-    const scaleX = CANVAS_W / box.width;
-    const scaleY = CANVAS_H / box.height;
+    const scaleX = canvasW / box.width;
+    const scaleY = canvasH / box.height;
     /** @type {Map<string, { x: number, y: number }>} */
     const points = d.layout.points;
     /** @param {string} id */
@@ -296,7 +332,7 @@ function createGraphState(ctx, deps) {
       if (!Number.isFinite(delta)) delta = 0;
       if (delta === 0) delta = Number(e.dx) || 0;
       if (!delta) return;
-      const { nx, ny } = normalized(e);
+      const { nx, ny } = normalized(e, canvasW, canvasH);
       // zoomBy expects pointer/rect in the same units; a unit rect maps nx/ny
       // straight to the view fraction (pointer-anchored zoom, clamped).
       const next = core.zoomBy(
@@ -324,7 +360,7 @@ function createGraphState(ctx, deps) {
       if (e.button !== undefined && e.button !== null && e.button !== 'left' && e.button !== 0) {
         return;
       }
-      const { nx, ny } = normalized(e);
+      const { nx, ny } = normalized(e, canvasW, canvasH);
       const currentBox = core.viewBoxOf(localState.zoom, localState.pan);
       const g = toGraph(nx, ny, currentBox);
       const hit = hitTest(g.x, g.y);
@@ -346,7 +382,7 @@ function createGraphState(ctx, deps) {
     /** @param {any} event */
     function onPointerMove(event) {
       const e = event && typeof event === 'object' ? /** @type {any} */ (event) : {};
-      const { nx, ny } = normalized(e);
+      const { nx, ny } = normalized(e, canvasW, canvasH);
       if (localState.press) {
         const moved =
           Math.abs(nx - localState.press.nx) + Math.abs(ny - localState.press.ny);
@@ -395,7 +431,7 @@ function createGraphState(ctx, deps) {
     /** @param {any} event */
     function onPointerUp(event) {
       const e = event && typeof event === 'object' ? /** @type {any} */ (event) : {};
-      const { nx, ny } = normalized(e);
+      const { nx, ny } = normalized(e, canvasW, canvasH);
       if (localState.press) {
         const press = localState.press;
         localState.press = null;
@@ -551,16 +587,23 @@ function createGraphState(ctx, deps) {
         });
       }
 
-      // Overlay label: pinned in canvas points (the canvas is a fixed 320×180
-      // element, so the full 640×360 view scales by exactly 0.5 at 1× zoom).
+      // Overlay label: pinned in canvas points and scaled with the canvas.
       // Shapes and labels both live in view space (world minus box.x/box.y).
-      const centerPx = (p.x - box.x) * scaleX;
+      // The old SVG drew 9px text inside the 640×360 user units, so the
+      // overlay font scales by the same factor as the canvas.
       const centerPy = (p.y - box.y) * scaleY;
       const labelW = Math.max(8, (w - core.GRAPH_BADGE_W - 4) * scaleX);
-      const labelCenterPx = (p.x - (core.GRAPH_BADGE_W + 2) / 2 - box.x) * scaleX;
+      const labelCenterPx = (p.x - core.GRAPH_BADGE_W / 2 - box.x) * scaleX;
+      const fontSize = Math.max(4, round2(9 * Math.min(scaleX, scaleY)));
+      const labelH = Math.max(9, Math.ceil(fontSize + 4));
       const left = labelCenterPx - labelW / 2;
-      const top = centerPy - 7;
-      if (left + labelW < -8 || left > CANVAS_W + 8 || top + 14 < -8 || top > CANVAS_H + 8) {
+      const top = centerPy - labelH / 2;
+      if (
+        left + labelW < -8 ||
+        left > canvasW + 8 ||
+        top + labelH < -8 ||
+        top > canvasH + 8
+      ) {
         continue;
       }
       const nodeRef = node;
@@ -570,7 +613,7 @@ function createGraphState(ctx, deps) {
             key: `graph-label:${node.id}`,
             pin: { left: round2(left), top: round2(top) },
             w: round2(labelW),
-            h: 14,
+            h: labelH,
             align: 'center',
             justify: 'center',
             role: 'button',
@@ -585,7 +628,7 @@ function createGraphState(ctx, deps) {
           [
             ui.text(labelOf(node.id), {
               key: `graph-label-text:${node.id}`,
-              size: 10,
+              size: fontSize,
               color: selected ? 'text-strong' : node.kind === 'workspace' ? 'text-weak' : 'text-base',
               noWrap: true,
               truncate: true
@@ -606,8 +649,8 @@ function createGraphState(ctx, deps) {
     const canvasNode = ui.canvas(
       {
         key: 'graph-canvas',
-        w: CANVAS_W,
-        h: CANVAS_H,
+        w: canvasW,
+        h: canvasH,
         // Contract 1.22: `viewBox` is the logical `[width, height]` scaled to
         // the element bounds; shapes are already translated into view space
         // (world coordinate − box.x/box.y).
@@ -629,8 +672,8 @@ function createGraphState(ctx, deps) {
     );
 
     const parts = [
-      ui.box(
-        { key: 'graph-canvas-wrap', w: 'full', align: 'center', justify: 'center' },
+      ui.row(
+        { key: 'graph-canvas-wrap', w: 'full', justify: 'center', align: 'center' },
         [canvasNode]
       )
     ];
@@ -687,9 +730,8 @@ function createGraphState(ctx, deps) {
 }
 
 module.exports = {
-  CANVAS_H,
-  CANVAS_W,
   DOUBLE_CLICK_DIST,
   DOUBLE_CLICK_MS,
+  canvasSizeOf,
   createGraphState
 };

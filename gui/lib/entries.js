@@ -12,11 +12,12 @@ const interact = require('./interact.js');
 /**
  * How many prompts the app itself still queues for this session (`宿主排队`).
  * The 2.6.x `Session` type carries no pending queue, so this probes the legacy
- * optional shape (`SessionRef.server.data.session.pending`) and answers 0 when
- * it is absent — never a throw, never `n/a`.
+ * optional shape (`SessionRef.server.data.session.pending`) and answers `null`
+ * when it is absent (rendered as `n/a`) — never a throw, never a fake 0. A
+ * pending object with a `list` method yields the real count (0 for empty).
  * @param {any} ctx
  * @param {string} [sessionId]
- * @returns {number}
+ * @returns {number | null}
  */
 function hostPendingCount(ctx, sessionId) {
   try {
@@ -30,9 +31,10 @@ function hostPendingCount(ctx, sessionId) {
         routed.server.data.session.pending) ||
       (routed && routed.pending) ||
       (routed && routed.server && routed.server.data && routed.server.data.pending);
+    if (!pending || typeof pending.list !== 'function') return null;
     return core.pendingCountOf(pending, sessionId || (routed && routed.id) || '');
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -65,7 +67,7 @@ function headerCountsNode(view, props, deps) {
       held: String(counts.held),
       waiting: String(counts.waiting),
       protected: String(counts.protected),
-      host: String(host)
+      host: host === null ? t('header.na') : String(host)
     });
   }
   const sessionId = props && props.sessionId ? String(props.sessionId) : undefined;

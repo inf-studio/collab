@@ -1347,8 +1347,9 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 | 图 | `ui.canvas`：**`viewBox` 是 `[width, height]` 二元组**（不是 SVG 四元组）；所有 `CanvasOp` 坐标要自己平移到视图坐标（world − box.x/box.y），命中测试仍用世界坐标 |
 | 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单 `opened` 应 `state !== 'closed'`（`listed` 也算已打开）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
 | 可见性 | 无 DOM `document.hidden`；订阅 `App.VisibilityChanged`：隐藏 stop、恢复 start（复用单 timer） |
-| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 106）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
-| 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头/看板第四个数「宿主排队」固定 0（旧 `pending.sync()` 无对应 API）；其余三数不变 |
+| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 107）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
+| 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头第四个数「宿主排队」显示 **`n/a`**（`header.na`，不再假 0；若宿主真有 `pending.list` 仍显示真实数字） |
+| 真机反馈（rc.2） | ① 看板：根列不滚动，`split` `align:"stretch"` + 侧栏/详情 `h:"full", minH:0` 各自有界滚动，footer 固定在底部不重叠；② 关系图：`canvasSizeOf(PanelProps.width)` 响应式（180–560 点、16:9），overlay 标签字号/高度随 `min(scaleX,scaleY)` 缩放；尺寸进 memo version；③ 宿主排队无 API 时显示 `n/a` |
 
 **GUI 模块**（`gui/`）：`init.js`（唯一 store + 六入口 + 探针 toast）；`lib/store.js`（2s 单轮询、单飞、切源 adopt/
 迟到丢弃、隐藏暂停、Dispose/abort 清理、`performAction`）；`lib/panel.js`（看板/契约/决策清单/详情/稳定行）；
@@ -1363,6 +1364,14 @@ visibility、RPC 信封）、`test/gui-psycho-panel.mjs` 113 项（渲染树/稳
 `opencode serve` 2.6.4 验证 `/api/plugin` `features.gui:true`、`/api/plugin/gui?id=collab` 返回 manifest
 descriptor、日志无 legacy 警告。**发布节奏**：先 `0.11.0-rc.1`（dist-tag `next`）在真机确认视觉/交互后，
 再发 `0.11.0`（`latest`）并删除旧 `src/gui.tsx`/`vite.gui.config.ts`/旧 GUI 测试与 `@opencode/plugin-legacy`。
+
+**rc.2 真机反馈修复**：mac Desktop 2.6.4 验收发现（a）看板列表不滚动、内容溢出覆盖 footer；
+（b）关系图固定 320×180、overlay 标签 10pt 未缩放导致节点内只显示约 2 个字；
+（c）用户决定第四数「宿主排队」无 API 时诚实显示 `n/a` 而非假 0。修复：`panel.js` 根列去掉 `scrollY`，
+`split` `align:"stretch"`，侧栏/详情 `h:"full", minH:0, scrollY:true`（窄屏侧栏 `w:"full"`），footer 仍是根的直接子元素；
+`graph.js` 新增 `canvasSizeOf(props)`（`900→548×308`、`720→368×207`、`≥1280→560×315`、移动 400→380×214），
+标签字号 ≈ `9×min(scaleX,scaleY)` 并随 pin 高度调整，尺寸进 graph/detail memo version；
+`entries.js hostPendingCount` 无 `pending.list` 返回 `null` → `header.na = n/a`（en/zh 同 key）。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

@@ -168,7 +168,14 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 - 纯逻辑复用：`src/core/**` 保持真源，`scripts/build-gui-core.mjs`（Vite lib CJS）打包成 `gui/lib/core.js` 单文件
   （无外部/node 依赖，提交生成物，`pnpm build` 确定性重建）；`gui/tsconfig.json` extends
   `@opencode/plugin/gui-experimental/tsconfig.json`，生成物加 `// @ts-nocheck`。
-- 2.6.x `Session` 无 prompt `pending` API：第四个「宿主排队」只能显示 0（文档说明限制，不假装 n/a 为 0）。
+- 2.6.x `Session` 无 prompt `pending` API：第四个「宿主排队」显示 `n/a`（`hostPendingCount` 返回 `null` → `header.na`），
+  **不要用假 0 代替缺失**；确有 `pending.list` 时仍显示真实数字（空列表才是 0）。
+- Rune/Psychoscript 滚动布局：根列固定头尾时**不要**给根 `scrollY`；外层 `row` 用 `align:"stretch"`，
+  滚动列必须同时有有界高度（`h:"full"` / `minH:0`），否则宿主按内容高度撑开并覆盖 footer。
+  `row` 的 `minH:0, grow:1, shrink:true` 缺一不可（scroll root with align:start 会撑开子列）。
+- `ui.canvas` 子 overlay（pinned label）坐标在**画布点**而非视图坐标：字号与 pin 框高度必须按
+  `min(scaleX, scaleY)` 随画布尺寸缩放（旧 640×360 里 font-size 9 → `size ≈ 9×scale`），否则固定 10pt 在
+  小节点里被截成约 2 个字；画布尺寸由 `PanelProps.width` 推导，并把 `w/h` 纳入 graph/detail memo version。
 - 测试：`test/gui-psycho.mjs`（manifest/schema/version、core parity、store/轮询/可见性）、`test/gui-psycho-panel.mjs`、
   `test/gui-psycho-p4.mjs`；fake `ui.canvas`/服务必须镜像真实 `opencode.d.ts` 字段（至少断言 viewBox 长度/参数形状）。
   版本一致性：`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION` 必须一致。

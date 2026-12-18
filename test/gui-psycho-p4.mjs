@@ -148,10 +148,16 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     return { store, state, graph, ctx: ctxWrap.ctx };
   }
 
-  function renderGraph(env, session, view = createFakeView()) {
+  function renderGraph(env, session, view = createFakeView(), propsOverride = {}) {
     return env.graph.render({
       view,
-      props: { sessionId: 'ses_alpha', placement: 'side', width: 900, height: 720 },
+      props: {
+        sessionId: 'ses_alpha',
+        placement: 'side',
+        width: 900,
+        height: 720,
+        ...propsOverride
+      },
       session,
       deps: { ctx: env.ctx, store: env.store, state: env.state, t: i18n.t }
     });
@@ -204,19 +210,30 @@ console.log('\n1. graph derivation + ui.canvas rendering');
     const canvas = canvasOf(node);
     const { graph, layout } = layoutFor(env, undefined);
     expect(
-      'L0 global: canvas has a 2-tuple [640,360] viewBox at 1× zoom, fixed 320×180 size, declared props only',
+      'L0 global: canvas has a 2-tuple [640,360] viewBox at 1× zoom, responsive 548×308 size at panel width 900, declared props only',
       Boolean(canvas) &&
         Array.isArray(canvas.props.viewBox) &&
         canvas.props.viewBox.length === 2 &&
         json(canvas.props.viewBox) === json([640, 360]) &&
-        canvas.props.w === 320 &&
-        canvas.props.h === 180 &&
+        canvas.props.w === 548 &&
+        canvas.props.h === 308 &&
         typeof canvas.props.onScroll === 'function' &&
         typeof canvas.props.onPointerDown === 'function' &&
         typeof canvas.props.onPointerMove === 'function' &&
         typeof canvas.props.onPointerUp === 'function' &&
         canvas.props.label === 'Relations',
-      json(canvas?.props?.viewBox)
+      json({ viewBox: canvas?.props?.viewBox, w: canvas?.props?.w, h: canvas?.props?.h })
+    );
+    const wrap = findByKey(node, 'graph-canvas-wrap');
+    expect(
+      'canvas is wrapped in a centered flex row so host box-alignment semantics cannot break centering',
+      wrap &&
+        wrap.type === 'row' &&
+        wrap.props.w === 'full' &&
+        wrap.props.justify === 'center' &&
+        wrap.props.align === 'center' &&
+        wrap.children[0] === canvas,
+      json(wrap?.props)
     );
     expect(
       'L0 global graph derives 2 workspace nodes and the merged alpha→beta handoff edge (count 2)',
@@ -274,6 +291,148 @@ console.log('\n1. graph derivation + ui.canvas rendering');
         !findByKey(node, 'graph-more') &&
         !findByKey(node, 'graph-empty'),
       String(legend?.content)
+    );
+  }
+
+  // --- responsive canvas size + scaled overlay labels (0.11.0-rc.2).
+  {
+    const size = graphModule.canvasSizeOf;
+    expect(
+      'canvasSizeOf: 900→548×308, 720→368×207, 1280→560×315, mobile 400→380×214, missing width→720 default',
+      json(size({ width: 900, placement: 'side' })) === json({ w: 548, h: 308 }) &&
+        json(size({ width: 720, placement: 'side' })) === json({ w: 368, h: 207 }) &&
+        json(size({ width: 1280, placement: 'side' })) === json({ w: 560, h: 315 }) &&
+        json(size({ width: 400, placement: 'mobile' })) === json({ w: 380, h: 214 }) &&
+        json(size(undefined)) === json({ w: 368, h: 207 }) &&
+        json(size({ width: 100, placement: 'side' })) === json({ w: 180, h: 101 }),
+      json({
+        w900: size({ width: 900, placement: 'side' }),
+        w720: size({ width: 720, placement: 'side' }),
+        w1280: size({ width: 1280, placement: 'side' }),
+        mobile: size({ width: 400, placement: 'mobile' })
+      })
+    );
+
+    const env = makeGraphEnv();
+    const wideNew = renderGraph(env, undefined, createFakeView(), { width: 1280 });
+    const wideCanvas = canvasOf(wideNew);
+    expect(
+      'panel width 1280 clamps the canvas at 560×315 and keeps the 16:9 2-tuple viewBox',
+      wideCanvas.props.w === 560 &&
+        wideCanvas.props.h === 315 &&
+        json(wideCanvas.props.viewBox) === json([640, 360]),
+      json({ w: wideCanvas.props.w, h: wideCanvas.props.h })
+    );
+    const mobileNew = renderGraph(env, undefined, createFakeView(), {
+      placement: 'mobile',
+      width: 400
+    });
+    const mobileCanvas = canvasOf(mobileNew);
+    expect(
+      'mobile panel width 400 uses the full content width (380×214)',
+      mobileCanvas.props.w === 380 && mobileCanvas.props.h === 214,
+      json({ w: mobileCanvas.props.w, h: mobileCanvas.props.h })
+    );
+
+    // Scaled overlay labels at 548×308: font ≈ 9 × min(scaleX, scaleY), box
+    // height follows font size, label width/center match the node in canvas
+    // points (never the old fixed 10px / 14px geometry).
+    const scaleX = 548 / 640;
+    const scaleY = 308 / 360;
+    const expectedFont = Math.max(4, round2(9 * Math.min(scaleX, scaleY)));
+    const expectedLabelH = Math.max(9, Math.ceil(expectedFont + 4));
+    const { layout } = layoutFor(env, undefined);
+    const alphaPoint = layout.points.get('/data/project/alpha');
+    const alphaWidth = layout.widths.get('/data/project/alpha');
+    const expectedLabelW = Math.max(8, (alphaWidth - core.GRAPH_BADGE_W - 4) * scaleX);
+    const expectedCenter = (alphaPoint.x - core.GRAPH_BADGE_W / 2) * scaleX;
+    const expectedLeft = expectedCenter - expectedLabelW / 2;
+    const expectedTop = alphaPoint.y * scaleY - expectedLabelH / 2;
+    const labels = wideCanvas.children.filter(child =>
+      String(child.props?.key ?? '').startsWith('graph-label:')
+    );
+    // reuse env at width 900 by re-rendering with fresh view
+    const baseNew = renderGraph(env, undefined, createFakeView(), { width: 900 });
+    const baseCanvas = canvasOf(baseNew);
+    const alphaLabel = baseCanvas.children.find(
+      child => child.props?.key === 'graph-label:/data/project/alpha'
+    );
+    const alphaText = alphaLabel && findNode(alphaLabel, item => item.type === 'text');
+    expect(
+      'overlay label scales font and pin box to canvas points (width 900 → font 7.7, h 12, width/center match)',
+      alphaLabel &&
+        alphaText &&
+        approx(alphaText.props.size, expectedFont, 0.01) &&
+        approx(alphaText.props.size, 7.7, 0.05) &&
+        alphaLabel.props.h === expectedLabelH &&
+        alphaLabel.props.h === 12 &&
+        approx(alphaLabel.props.w, round2(expectedLabelW), 0.01) &&
+        approx(alphaLabel.props.pin.left, round2(expectedLeft), 0.01) &&
+        approx(alphaLabel.props.pin.top, round2(expectedTop), 0.01),
+      json({
+        fontSize: alphaText?.props?.size,
+        expectedFont,
+        labelH: alphaLabel?.props?.h,
+        expectedLabelH,
+        w: alphaLabel?.props?.w,
+        expectedLabelW,
+        pin: alphaLabel?.props?.pin,
+        expectedLeft,
+        expectedTop
+      })
+    );
+    expect(
+      'labels fit their node box at 560 width (full truncated label text, scaled font 7.88, box wider than 2 chars)',
+      (() => {
+        const wideAlpha = wideCanvas.children.find(
+          child => child.props?.key === 'graph-label:/data/project/alpha'
+        );
+        const wideText = wideAlpha && findNode(wideAlpha, item => item.type === 'text');
+        const fullLabel = layout.labels.get('/data/project/alpha');
+        const scaleWideX = 560 / 640;
+        const scaleWideY = 315 / 360;
+        const expectedWideFont = Math.max(4, round2(9 * Math.min(scaleWideX, scaleWideY)));
+        const expectedWideW = Math.max(8, (alphaWidth - core.GRAPH_BADGE_W - 4) * scaleWideX);
+        return (
+          wideAlpha &&
+          wideText &&
+          approx(wideText.props.size, expectedWideFont, 0.01) &&
+          [...String(wideText.content)].length === [...String(fullLabel)].length &&
+          [...String(wideText.content)].length > 2 &&
+          approx(wideAlpha.props.w, round2(expectedWideW), 0.01) &&
+          wideAlpha.props.w >= wideText.props.size * 2
+        );
+      })(),
+      json({
+        labels: labels.map(child => child.props?.key),
+        wideProps: wideCanvas.children.find(
+          child => child.props?.key === 'graph-label:/data/project/alpha'
+        )?.props
+      })
+    );
+
+    // Changing props.width changes the graph version and rebuilds the memo
+    // with the new canvas dimensions.
+    const view = createFakeView();
+    const version900 = env.graph.version(undefined, { width: 900, placement: 'side' });
+    const version1280 = env.graph.version(undefined, { width: 1280, placement: 'side' });
+    const first900 = renderGraph(env, undefined, view, { width: 900 });
+    const then1280 = renderGraph(env, undefined, view, { width: 1280 });
+    const graphMemoResize = view.memoCalls.filter(memo => memo.key === 'graph').at(-1);
+    expect(
+      'props.width change alters the graph memo version, misses the memo and updates canvas w/h',
+      version900 !== version1280 &&
+        graphMemoResize &&
+        graphMemoResize.hit === false &&
+        canvasOf(first900).props.w === 548 &&
+        canvasOf(then1280).props.w === 560 &&
+        canvasOf(then1280).props.h === 315 &&
+        canvasOf(first900) !== canvasOf(then1280),
+      json({
+        changed: version900 !== version1280,
+        hit: graphMemoResize?.hit,
+        w: canvasOf(then1280)?.props?.w
+      })
     );
   }
 
@@ -1435,6 +1594,23 @@ console.log('\n3. panel integration + stable-row memo across polls');
       detailMemoSecond.hit === true &&
       findByKey(third, 'graph-canvas') === canvasNode,
     json({ firstHit: detailMemoFirst?.hit, secondHit: detailMemoSecond?.hit })
+  );
+
+  // Resizing the panel changes props.width → graph/detail version changes and
+  // the canvas adopts the new responsive size.
+  const resized = panelSpec.render(view, { ...props, width: 1280 });
+  const detailMemoResize = view.memoCalls.filter(memo => memo.key === 'detail').at(-1);
+  const resizedCanvas = findByKey(resized, 'graph-canvas');
+  expect(
+    'changing PanelProps.width misses the detail memo and resizes the canvas (560×315)',
+    detailMemoResize &&
+      detailMemoResize.hit === false &&
+      resizedCanvas &&
+      resizedCanvas !== canvasNode &&
+      resizedCanvas.props.w === 560 &&
+      resizedCanvas.props.h === 315 &&
+      json(resizedCanvas.props.viewBox) === json([640, 360]),
+    json({ hit: detailMemoResize?.hit, w: resizedCanvas?.props?.w, h: resizedCanvas?.props?.h })
   );
 
   // zoom the canvas via the rendered handler: the graph slot version changes →

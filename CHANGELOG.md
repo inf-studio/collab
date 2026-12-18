@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.11.0-rc.2] - 2026-12-19
+
+> **预发布（dist-tag `next`）**：修复 0.11.0-rc.1 在 mac Desktop 2.6.4 真机验收发现的三个问题。
+
+### Fixed
+
+- **看板滚动/布局**：根列不再 `scrollY`（固定头尾），`split` 改为 `align:"stretch"` + `minH:0, grow:1, shrink:true`，
+  侧栏与详情各自成为有界（`h:"full", minH:0`）的独立滚动列；窄屏侧栏 `w:"full"`。修复列表按内容高度撑开、
+  覆盖底部 footer、根容器没有可滚动溢出的问题。
+- **关系图响应式画布 + 标签缩放**：`ui.canvas` 尺寸由 `PanelProps.width` 推导（`canvasSizeOf`：窄屏/移动端用内容全宽，
+  宽屏扣除 320 侧栏 + 12 间距；180–560 点、16:9），不再固定 320×180；overlay 标签字号 = `9 × min(scaleX, scaleY)`
+  （下限 4），pin 框高度随字号计算，中心 x 对齐旧 SVG 的 `p.x - GRAPH_BADGE_W/2`，不再在节点里只露出两个字；
+  画布尺寸纳入 graph/detail memo version（面板尺寸变化即重建）。画布容器改用居中 flex row。
+- **宿主排队计数诚实缺失**：2.6.x `Session` 无 prompt pending API 时，`hostPendingCount` 返回 `null`，会话头第四数
+  显示 `n/a`（新增 `header.na`，en/zh 同 key）；确有 `pending.list` 时仍显示真实数字（空列表 = 0）。
+
 ## [0.11.0-rc.1] - 2026-12-19
 
 > **预发布（dist-tag `next`）**：Desktop GUI 迁移到 OpenCode 2.6.x 的 **Psychoscript 插件格式**。

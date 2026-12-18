@@ -864,9 +864,11 @@ function sidebarNode(view, deps, info) {
       key: 'sidebar',
       gap: 2,
       minW: 0,
+      minH: 0,
+      h: 'full',
       shrink: true,
       scrollY: true,
-      ...(info.narrow ? {} : { w: 320 })
+      ...(info.narrow ? { w: 'full' } : { w: 320 })
     },
     list
   );
@@ -1404,7 +1406,7 @@ function renderPanel(view, props, deps) {
       if (showDetail) {
         const slotVersion =
           deps.slots && typeof deps.slots.version === 'function'
-            ? String(deps.slots.version(selectedSession))
+            ? String(deps.slots.version(selectedSession, props))
             : undefined;
         const version = detailVersion(
           selectedSession,
@@ -1418,11 +1420,17 @@ function renderPanel(view, props, deps) {
           detailNode(view, props, deps, selectedSession, current, narrow)
         );
         splitChildren.push(
-          ui.col({ key: 'detail-pane', gap: 8, minW: 0, grow: 1 }, kids(detail))
+          ui.col(
+            { key: 'detail-pane', gap: 8, minW: 0, minH: 0, grow: 1, shrink: true, h: 'full', scrollY: true },
+            kids(detail)
+          )
         );
       }
       children.push(
-        ui.row({ key: 'split', gap: 12, align: 'start', minH: 0, grow: 1 }, splitChildren)
+        ui.row(
+          { key: 'split', gap: 12, align: 'stretch', minH: 0, grow: 1, shrink: true },
+          splitChildren
+        )
       );
     } else {
       children.push(ui.text(t('panel.empty'), { key: 'empty', color: 'text-weak' }));
@@ -1438,7 +1446,7 @@ function renderPanel(view, props, deps) {
     );
   }
 
-  return ui.col({ key: 'panel', pad: 10, gap: 10, grow: 1, h: 'full', scrollY: true }, children);
+  return ui.col({ key: 'panel', pad: 10, gap: 10, grow: 1, h: 'full' }, children);
 }
 
 module.exports = {

@@ -547,8 +547,8 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     const node = slot.render(view, { sessionId: 'ses_alpha', directory: '/data/project/alpha' });
     const text = node?.props?.text ?? '';
     expect(
-      'header counts: four numbers (held/waiting/for protected/host queue)',
-      text === '4 held · 3 waiting · 1 for protected · 0 host queue',
+      'header counts: three numbers + honest n/a for host queue when the host has no pending API',
+      text === '4 held · 3 waiting · 1 for protected · n/a host queue',
       text
     );
     calls.openPanel.length = 0;
@@ -564,7 +564,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     const zhNode = slot.render(createFakeView(), { sessionId: 'ses_alpha' });
     expect(
       'header counts switch to zh copy through I18n',
-      zhNode?.props?.text === '持有 4 · 排队 3 · 待受保护 1 · 宿主排队 0',
+      zhNode?.props?.text === '持有 4 · 排队 3 · 待受保护 1 · 宿主排队 n/a',
       zhNode?.props?.text
     );
     i18n.setLocale('en');
@@ -642,7 +642,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
         calls.toasts.every(
           toast =>
             toast.title === 'Collab GUI loaded' &&
-            /plugin v0\.11\.0-rc\.1/.test(toast.description) &&
+            /plugin v0\.11\.0-rc\.2/.test(toast.description) &&
             /id=collab/.test(toast.description) &&
             /panel=collab:main/.test(toast.description) &&
             /app=2\.6\.4\(linux\)/.test(toast.description) &&
@@ -658,7 +658,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
   {
     const store = createFakeStore({ loading: false, error: 'server busy', data: undefined, at: 0 });
     const ctx = createFakeCtx({ session, list: [session], services });
-    const node = entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store, t: i18n.t, version: '0.11.0-rc.1', panelId: 'main' });
+    const node = entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store, t: i18n.t, version: '0.11.0-rc.2', panelId: 'main' });
     calls.openPanel.length = 0;
     press(node);
     expect(
@@ -673,6 +673,62 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     expect(
       'header counts with neither data nor error render nothing',
       entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store: okStore, t: i18n.t }) === null
+    );
+  }
+
+  // Host pending: absent → null / n/a; pending object with list → real count.
+  {
+    const store = createFakeStore({ loading: false, data: snapshot, at: NOW });
+    const noPendingCtx = createFakeCtx({ session, list: [session], services });
+    expect(
+      'hostPendingCount returns null when the routed session has no pending object (honest n/a)',
+      entriesModule.hostPendingCount(noPendingCtx.ctx, 'ses_alpha') === null
+    );
+    const pendingCtx = createFakeCtx({
+      session: fakeSession('ses_alpha', {
+        serverId: 'srv-a',
+        directory: '/data/project/alpha',
+        server: { data: { session: { pending: { list: sid => (sid === 'ses_alpha' ? [{}, {}] : []) } } } }
+      }),
+      list: [session],
+      services
+    });
+    expect(
+      'hostPendingCount reads a pending object with list() and returns its length',
+      entriesModule.hostPendingCount(pendingCtx.ctx, 'ses_alpha') === 2
+    );
+    const withPending = entriesModule.headerCountsNode(
+      createFakeView(),
+      { sessionId: 'ses_alpha' },
+      { ctx: pendingCtx.ctx, store, t: i18n.t, version: '0.11.0-rc.2', panelId: 'main' }
+    );
+    expect(
+      'header counts show the numeric host queue when the pending API exists',
+      withPending?.props?.text === '4 held · 3 waiting · 1 for protected · 2 host queue',
+      withPending?.props?.text
+    );
+    const emptyPendingCtx = createFakeCtx({
+      session: fakeSession('ses_alpha', {
+        serverId: 'srv-a',
+        directory: '/data/project/alpha',
+        server: { data: { session: { pending: { list: () => [] } } } }
+      }),
+      list: [session],
+      services
+    });
+    expect(
+      'an empty pending list is a real 0, not n/a',
+      entriesModule.hostPendingCount(emptyPendingCtx.ctx, 'ses_alpha') === 0
+    );
+    const emptyNode = entriesModule.headerCountsNode(
+      createFakeView(),
+      { sessionId: 'ses_alpha' },
+      { ctx: emptyPendingCtx.ctx, store, t: i18n.t, version: '0.11.0-rc.2', panelId: 'main' }
+    );
+    expect(
+      'header counts show 0 when the pending list is present but empty',
+      emptyNode?.props?.text === '4 held · 3 waiting · 1 for protected · 0 host queue',
+      emptyNode?.props?.text
     );
   }
 
@@ -1180,6 +1236,76 @@ console.log('\n4. row interactions (jump / copy / narrow / selection persistence
   expect(
     'Tabs.Open answering null surfaces the jump failure toast',
     env2.calls.toasts.length === 1 && env2.calls.toasts[0].title === 'Could not open that session'
+  );
+}
+
+{
+  // Layout regression (0.11.0-rc.2): root is not a scroll container; the split
+  // row stretches to full height; sidebar and detail-pane are bounded,
+  // independently scrollable columns; the footer stays a sibling of the split.
+  const env = makePanelEnv();
+  const wideRoot = renderEnv(env, WIDE).root;
+  const narrowRoot = renderEnv(env, { ...NARROW, width: 600 }).root;
+  const panelNode = findNode(wideRoot, node => node.props?.key === 'panel');
+  const splitNode = findNode(wideRoot, node => node.props?.key === 'split');
+  const sidebarWide = findNode(wideRoot, node => node.props?.key === 'sidebar');
+  const detailNode = findNode(wideRoot, node => node.props?.key === 'detail-pane');
+  const footerNode = findNode(wideRoot, node => node.props?.key === 'footer');
+  const sidebarNarrow = findNode(narrowRoot, node => node.props?.key === 'sidebar');
+  expect(
+    'layout: root panel is full height without scrollY (fixed header/footer)',
+    panelNode &&
+      panelNode.props.h === 'full' &&
+      panelNode.props.grow === 1 &&
+      panelNode.props.pad === 10 &&
+      panelNode.props.scrollY !== true,
+    json(panelNode?.props)
+  );
+  expect(
+    'layout: split row stretches (align stretch, minH 0, grow 1, shrink true)',
+    splitNode &&
+      splitNode.props.align === 'stretch' &&
+      splitNode.props.minH === 0 &&
+      splitNode.props.grow === 1 &&
+      splitNode.props.shrink === true,
+    json(splitNode?.props)
+  );
+  expect(
+    'layout: wide sidebar is a bounded scroll column at 320px; narrow sidebar is full width',
+    sidebarWide &&
+      sidebarWide.props.scrollY === true &&
+      sidebarWide.props.h === 'full' &&
+      sidebarWide.props.minH === 0 &&
+      sidebarWide.props.minW === 0 &&
+      sidebarWide.props.shrink === true &&
+      sidebarWide.props.w === 320 &&
+      sidebarNarrow &&
+      sidebarNarrow.props.w === 'full' &&
+      sidebarNarrow.props.scrollY === true &&
+      sidebarNarrow.props.h === 'full' &&
+      sidebarNarrow.props.minH === 0,
+    json({ wide: sidebarWide?.props, narrow: sidebarNarrow?.props })
+  );
+  expect(
+    'layout: detail-pane is a bounded full-height scroll column (grow 1)',
+    detailNode &&
+      detailNode.props.scrollY === true &&
+      detailNode.props.h === 'full' &&
+      detailNode.props.minH === 0 &&
+      detailNode.props.grow === 1 &&
+      detailNode.props.shrink === true,
+    json(detailNode?.props)
+  );
+  expect(
+    'layout: footer is a direct child of the panel root, sibling of split (never nested in panes)',
+    panelNode &&
+      footerNode &&
+      panelNode.children.some(child => child.props?.key === 'split') &&
+      panelNode.children.some(child => child.props?.key === 'footer') &&
+      !findNode(sidebarWide, node => node.props?.key === 'footer') &&
+      !findNode(detailNode, node => node.props?.key === 'footer') &&
+      !findNode(splitNode, node => node.props?.key === 'footer'),
+    json(panelNode?.children?.map(child => child.props?.key))
   );
 }
 

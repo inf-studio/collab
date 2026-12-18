@@ -15,7 +15,7 @@ const { createActionState } = require('./lib/actions.js');
 const entries = require('./lib/entries.js');
 const interact = require('./lib/interact.js');
 
-const PLUGIN_VERSION = '0.11.0-rc.1';
+const PLUGIN_VERSION = '0.11.0-rc.2';
 const PANEL_ID = 'main';
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -51,8 +51,8 @@ module.exports = plugin.defineWindow((ctx) => {
     slots: {
       graph: (/** @type {any} */ entry) => graphState.render(entry),
       actions: (/** @type {any} */ entry) => actionState.render(entry),
-      version: (/** @type {any} */ session) =>
-        `${graphState.version(session)}|${actionState.version(session)}`
+      version: (/** @type {any} */ session, /** @type {any} */ props) =>
+        `${graphState.version(session, props)}|${actionState.version(session)}`
     }
   };
 

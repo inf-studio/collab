@@ -65,6 +65,7 @@
   "command.description": "Read-only: leases, open hand-offs, and the owner queue",
   "command.group": "Collab",
   "header.counts": "{{held}} held · {{waiting}} waiting · {{protected}} for protected · {{host}} host queue",
+  "header.na": "n/a",
   "header.title": "Collab status — open the panel",
   "header.unreachable": "collab: n/a",
   "row.copyHint": "click to copy the session id",
