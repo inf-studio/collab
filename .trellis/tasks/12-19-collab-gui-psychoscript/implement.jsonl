@@ -1,0 +1,5 @@
+{"file": ".trellis/tasks/12-19-collab-gui-psychoscript/research/psychoscript-264.md", "reason": "2.6.4 Psychoscript manifest/API 调研与旧→新映射"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端规范索引"}
+{"file": ".trellis/spec/frontend/opencode-plugin-ui.md", "reason": "GUI 槽位边界、单一轮询、稳定行与测试约定（旧版经验，迁移需保持语义）"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "复用 src/core 纯逻辑，不重复实现派生规则"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "GUI ↔ server RPC 跨层契约与数据流"}

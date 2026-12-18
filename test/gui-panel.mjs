@@ -251,8 +251,8 @@ globalThis.document ??= documentStub;
 import { createRoot, createComponent, createSignal } from 'solid-js';
 
 const root = resolve(import.meta.dirname, '..');
-const guiModule = resolve(root, 'node_modules/@opencode/plugin/dist/gui/index.js');
-const internalModule = resolve(root, 'node_modules/@opencode/plugin/dist/gui/internal.js');
+const guiModule = resolve(root, 'node_modules/@opencode/plugin-legacy/dist/gui/index.js');
+const internalModule = resolve(root, 'node_modules/@opencode/plugin-legacy/dist/gui/internal.js');
 const bundle = resolve(root, 'dist/gui-experimental.cjs');
 const solidEsm = realpathSync(resolve(root, 'node_modules/solid-js/dist/solid.js'));
 const solidWebEsm = realpathSync(resolve(root, 'node_modules/solid-js/web/dist/web.js'));

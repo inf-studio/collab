@@ -8,9 +8,10 @@
  * `@opencode/plugin/gui` is published with an `import` condition only — Node's
  * `exports` lookup has no `require` branch for it, so a plain `require` of the
  * bundle fails before any of our code runs. Mapping the bare specifier to the
- * package's own file lets Node's `require(esm)` load the very module the host
- * loads (the app does the same thing through its bundler). Everything after that
- * is the bundle's real `setup`.
+ * legacy package's own file (`@opencode/plugin@2.6.4` no longer ships `./gui`)
+ * lets Node's `require(esm)` load the very module the host loads (the app does
+ * the same thing through its bundler). Everything after that is the bundle's
+ * real `setup`.
  *
  * What is checked (no window, no Electron, no DOM):
  *
@@ -83,7 +84,7 @@ import { createRoot, createSignal } from 'solid-js';
 import { realpathSync } from 'node:fs';
 
 const root = resolve(import.meta.dirname, '..');
-const guiModule = resolve(root, 'node_modules/@opencode/plugin/dist/gui/index.js');
+const guiModule = resolve(root, 'node_modules/@opencode/plugin-legacy/dist/gui/index.js');
 const bundle = resolve(root, 'dist/gui-experimental.cjs');
 
 // One Solid instance for the bundle, the SDK and this test. The bundle is CJS

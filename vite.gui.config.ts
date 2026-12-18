@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { gui } from '@opencode/plugin/gui/vite';
+import { gui } from '@opencode/plugin-legacy/gui/vite';
 
 /**
  * The desktop sidebar bundle (`./gui-experimental`).
@@ -11,6 +11,9 @@ import { gui } from '@opencode/plugin/gui/vite';
  * keeps the modules the app provides (`effect`, `@opencode/plugin/gui`,
  * `@opencode/plugin/rpc`, `solid-js`, …) external — so the bundle never carries a
  * second copy of Solid or of the app's own SDK.
+ *
+ * `@opencode/plugin-legacy` is the 2.3 copy kept only until the old bundle is
+ * removed: `@opencode/plugin@2.6.4` dropped the `./gui/vite` preset.
  *
  * `emptyOutDir: false` (the preset sets it) is what lets this run *after*
  * `vp pack`: the library build cleans `dist`, this one adds one file to it.

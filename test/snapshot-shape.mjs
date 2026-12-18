@@ -626,8 +626,10 @@ if (hasGui) {
   );
   const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
   expect(
-    'C2 package exports ./gui-experimental and ships dist',
-    pkg.exports?.['./gui-experimental'] === './dist/gui-experimental.cjs' && pkg.files?.includes('dist'),
+    'C2 package exports ./gui-experimental manifest and ships dist + gui',
+    pkg.exports?.['./gui-experimental'] === './gui/plugin.toml' &&
+      pkg.files?.includes('dist') &&
+      pkg.files?.includes('gui'),
     JSON.stringify(pkg.exports)
   );
   expect(

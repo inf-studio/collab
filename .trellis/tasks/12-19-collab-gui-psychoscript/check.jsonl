@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/opencode-plugin-ui.md", "reason": "核对 GUI 槽位/单一轮询/稳定行/测试断言是否满足"}
+{"file": ".trellis/tasks/12-19-collab-gui-psychoscript/research/psychoscript-264.md", "reason": "核对新 Psychoscript API 映射与 2.6.4 宿主证据"}
+{"file": ".trellis/spec/guides/index.md", "reason": "复核通用陷阱（可证伪测试、复用与跨层检查）"}
