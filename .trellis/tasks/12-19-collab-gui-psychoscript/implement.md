@@ -43,14 +43,17 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
 
 ## P2 数据层 + 纯逻辑
 
-- [ ] `gui/lib/store.js`：快照 store（`ctx.CreateSignal`）、2s 单轮询、单飞、路由变化立即重载、
-      sourceKey 防串台、卸载清理、`Server.RpcAsync` 解包与错误态。
-- [ ] 确认 `ServerResponse` 实际形状与 `RpcAsync` 入参；若 2.6.4 的 400 问题复现，只在 GUI 层
-      修正入参/解包，不改 server 契约。
-- [ ] 纯逻辑复用（方案 A 构建 `gui/lib/core.js` 或方案 B 移植 `gui/lib/*.js`）：
-      board / boardOrphans / contract-view / decision-view / counts / graph / graph-layout /
-      freeze-pure；加 parity 测试对比 `src/core/*.ts`。
-- [ ] 新测试骨架 `test/gui-psycho.mjs`（vm loader + fake plugin/ui/ctx/services）。
+- [x] `gui/lib/store.js`：快照 store（`ctx.CreateSignal`）、2s 单轮询、单飞、路由变化立即重载、
+      sourceKey 防串台、卸载清理、`Server.RpcAsync` 解包与错误态；含 `performAction` 写 helper 备 P4 用。
+- [x] 确认 `ServerResponse` 实际形状与 `RpcAsync` 入参；若 2.6.4 的 400 问题复现，只在 GUI 层
+      修正入参/解包，不改 server 契约。实测隔离 serve：`POST /api/rpc/collab.state/snapshot`
+      body `{"input":{...}}` → `200 {"output":{...}}`；`unwrapRpc` 双兼容 `{output}` 信封与已解包快照。
+- [x] 纯逻辑复用（方案 A 构建 `gui/lib/core.js`）：`scripts/gui-core-entry.ts` +
+      `scripts/build-gui-core.mjs`（vite lib CJS 单文件，零外部/node 依赖；生成物提交，构建确定性重写）；
+      board / boardOrphans / contract-view / decision-view / counts / graph / graph-layout / freeze-pure；
+      `test/gui-psycho.mjs` 做 parity 对比 `src/core/*.ts`。
+- [x] 新测试骨架 `test/gui-psycho.mjs`（vm loader + fake plugin/ui/ctx/services + fake clock）65 项通过，
+      已接入 `pnpm test`（共 19 个套件）；`tsc --noEmit -p gui` 通过（exclude 生成物 core.js）。
 
 验证：`node test/gui-psycho.mjs`（数据层用例）+ `node test/board-shape.mjs` 等旧套件。
 

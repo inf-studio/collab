@@ -1,3 +1,4 @@
 {
-  "extends": "@opencode/plugin/gui-experimental/tsconfig.json"
+  "extends": "@opencode/plugin/gui-experimental/tsconfig.json",
+  "exclude": ["lib/core.js"]
 }
