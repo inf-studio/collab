@@ -88,18 +88,25 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
 
 ## P5 门禁、RC 发布、真机验收、转正与清理
 
-- [ ] `pnpm test` 全绿（新增 GUI 测试 + 旧 18 套；旧 GUI 测试在删除前保持通过，必要时保留旧构建步骤）；
-      `HOME=<clean> pnpm build && typecheck && test` + `node scripts/check-skill.mjs`；
-      检查 `dist/` 串行构建（无并发 build/test）。
-- [ ] 更新 `README.md` 兼容表（`0.11.x → OpenCode ≥2.6.x`）、`docs/collab.md`、`CHANGELOG.md`（0.11.0-rc.1），
-      spec `opencode-plugin-ui.md` 补 Psychoscript 格式条目。
-- [ ] bump 三处版本（package/constants/gui PLUGIN_VERSION）到 `0.11.0-rc.1`；提交；tag `v0.11.0-rc.1`；
-      CI 成功；确认 `next: 0.11.0-rc.1`、`latest` 仍 `0.10.0`；Linux 安装 + mac 安装（CLI 2.6.4）。
-- [ ] 用户在 mac/Desktop 2.6.4 真机确认：看板/图表/入口/操作/中文文案/滚动稳定。
+- [x] 独立冷上下文复核（`trellis-check`）：3 个必改项（`ui.canvas.viewBox` 二元组 + shapes 平移、`PanelState.listed` 视为打开、
+  locale 纳入 actions/契约行/图 memo）已由实现修复于 `e2c7de0`，复审通过；同时补 `OpenPanelOptions.instance` 与
+  `App.VisibilityChanged` 隐藏暂停轮询。
+- [x] `pnpm test` 全绿（新增 GUI 测试 + 旧 18 套；旧 GUI 测试在删除前保持通过）；
+      `HOME=/tmp/opencode/rel0110-home pnpm build && typecheck && test` + `node scripts/check-skill.mjs`；
+      串行构建（无并发 build/test）。测试：`gui-psycho` 74 / `gui-psycho-panel` 113 / `gui-psycho-p4` 73；全量 22 套通过；
+      `tsc --noEmit -p gui` 通过。
+- [x] 更新 `README.md` 兼容表（`0.11.x → OpenCode ≥2.6.x`）、`docs/collab.md`（§11.11.10）、`CHANGELOG.md`（0.11.0-rc.1），
+      spec `opencode-plugin-ui.md` 补 Psychoscript 条目（§2.9.10）。
+- [x] bump 版本（package/constants/旧 GUI PLUGIN_VERSION）到 `0.11.0-rc.1`（与 manifest/init 一致，测试断言四者一致）；
+      提交 `eabed45`；tag `v0.11.0-rc.1`；CI **50385724339 success**；确认 `next: 0.11.0-rc.1`、`latest` 仍 `0.10.0`；
+      Linux 安装（`collab:active:v0.11.0-rc.1`，`features: {server:true,tui:true,gui:true}`）+ mac 安装
+      （Desktop 2.6.4，新 CLI 路径 `rune-opencode.stable/cli/2.6.4-x64-72bb85f450cf/opencode-cli`，cache + 配置已装 rc.1，待重启）。
+- [ ] 用户在 mac/Desktop 2.6.4 真机确认：看板/图表/入口/操作/中文文案/滚动稳定（并确认真实 Psychoscript 执行时
+      `ui.canvas`/Dialog/Layout/Visibility 行为与隔离桩一致）。
 - [ ] 用户确认后：删除 `src/gui.tsx`、`vite.gui.config.ts`、旧 GUI 测试（`test/gui-entry.mjs`/
-      `test/gui-panel.mjs` 及不再用的 Solid 依赖清理）、更新 spec/README/docs；bump `0.11.0`；
-      门禁 → tag `v0.11.0` → CI → `latest` 切换 → Linux/mac 安装。
-- [ ] 归档任务，写 journal。
+      `test/gui-panel.mjs` 及不再用的 Solid 依赖清理）、`@opencode/plugin-legacy`/tsconfig paths；更新 spec/README/docs；
+      bump `0.11.0`；门禁 → tag `v0.11.0` → CI → `latest` 切换 → Linux/mac 安装。
+- [ ] 归档任务，写 journal（rc.1 已记录；正式版/清理后再补）。
 
 ## 回滚点
 

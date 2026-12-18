@@ -72,3 +72,20 @@
 - 结果：11-26–11-29 **无协作流量**（metrics 无新行），三条恒等式无可验样本；有流量的 11-24 / 11-25 仍为 `uncounted 0` 且 `raw = kept + noop`。
 - 该检查原为发版闸门，但 0.10.0 已于当日 00:04 发布（CI 46204607473），故不再重复发版。
 - 一次性 automation `aut_2183a274…` 已跑完 1 次并删除。
+
+## 2026-12-19 · 0.11.0-rc.1（Desktop GUI 迁移 OpenCode 2.6.x Psychoscript）
+
+- 根因：OpenCode 2.6.x 移除旧 Electron `.cjs` GUI → `/api/plugin` 只剩 `server/tui`，日志 WARN `legacy Electron .cjs GUI bundle is no longer supported; migrate to Psychoscript plugin.toml`。
+- 任务 `12-19-collab-gui-psychoscript`：`gui/plugin.toml`（contract 1.22，`capabilities=["server-rpc"]`）+ `gui/init.js` + `gui/lib/*`
+  （store/panel/entries/graph/actions/interact/format/core）；`./gui-experimental` 导出改为 `./gui/plugin.toml`。
+- 全量迁移：看板/契约/决策清单/孤儿行、`ui.canvas` 关系图（viewBox 按声明 `[width,height]` + shapes 平移）、四动作确认/toast/刷新、
+  六入口、i18n en/zh（106 key）、稳定 keyed 行、隐藏窗口暂停轮询；server/TUI/29 工具/`collab.state` RPC 不变。
+- 构建：`scripts/build-gui-core.mjs` 把 `src/core` 纯逻辑打为 `gui/lib/core.js`（CJS 单文件，生成物提交）；`@opencode/plugin` 升 2.6.4；
+  旧 Solid GUI 与 `@opencode/plugin-legacy` 别名保留到 0.11.0 真机验收后删。
+- 独立复核（`trellis-check`）：3 必改（viewBox 形状、`listed` 打开态、locale 进 actions/contract/graph memo）已在 `e2c7de0` 修复并复审通过；
+  另补 `OpenPanelOptions.instance` 与 `App.VisibilityChanged`。
+- 门禁：干净 HOME `rel0110-home` build/typecheck/test 全绿（22 套：gui-psycho 74 / panel 113 / p4 73 + 旧 18 套）；check-skill + gui tsc 通过。
+- 发布：`v0.11.0-rc.1`（提交 `eabed45`），CI `50385724339` success；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.1`。
+- Linux：`collab:active:v0.11.0-rc.1`（features server/tui/gui 全 true）。mac：Desktop 2.6.4（新 CLI `rune-opencode.stable/cli/2.6.4-x64-72bb85f450cf`），
+  rc.1 已装 cache + 配置，**待重启**；待用户真机确认后发 `0.11.0` 正式版并删旧 GUI。
+- 已知限制：2.6.x Session 无 pending API → 第四个「宿主排队」显示 0；`ui.canvas` 指标签 overlay 的实际像素对齐需真机确认。
