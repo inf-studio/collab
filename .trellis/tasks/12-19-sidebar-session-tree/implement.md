@@ -78,3 +78,11 @@
 - Linux 安装并 reload（`collab:active:v0.11.1-rc.1`，features 全 true）；mac 2.6.4 CLI `plugin add` + 配置更新，cache 有 `collab@0.11.1-rc.1`（package/toml 均 rc.1），待重启 Desktop 验收。
 - 复核：发布准备 `trellis-check` **PASS**（无必改项；9 文件版本/文档/测试一致，历史未篡改，门禁全绿，core md5 未变）。
 - 待真机确认：侧栏每工作区默认折叠（父行 `▸ N`）、展开/收起与缩进、当前/选中祖先链自动展开、手动收起跨轮询保持、归档组不变、中英文文案。
+
+## 正式版记录（0.11.1）
+
+- 用户真机验收 rc.1 通过（选择「验收通过 → 发 0.11.1 正式版」）。
+- 正式版提交 `2c12fd3` / tag `v0.11.1`；发布准备复核 `trellis-check` **PASS**（9 文件版本/文档/字面量一致，历史保留，门禁全绿，core md5 未变）。
+- CI **50469749561 success**；dist-tags `latest: 0.11.1`（`next` 同步 `0.11.1`，不再指向 rc.1）。
+- Linux 安装并 reload（`collab:active:v0.11.1`，features 全 true）；mac 2.6.4 CLI `plugin add` + 配置更新，cache 有 `collab@0.11.1`（package/toml 均 0.11.1）；重启 Desktop 生效。
+- 门禁：`pnpm test` 19 套全绿（gui-psycho 74 / gui-psycho-panel 154 / gui-psycho-p4 89 / board-shape 21 / tui-render 72 + 其余），`pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、`git diff --check` 全过；`gui/lib/core.js` md5 `864a3af94f06780d1da3fd9f52904873`（parity 通过）。

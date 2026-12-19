@@ -166,3 +166,12 @@
 - 发布：CI **50467341694 success**；dist-tags `latest: 0.11.0` / `next: 0.11.1-rc.1`；Linux 安装并 reload
   `collab:active:v0.11.1-rc.1`（features 全 true）；mac 2.6.4 CLI 安装 + 配置更新，cache 有 `collab@0.11.1-rc.1`，
   待重启 Desktop 真机验收；通过后发 `0.11.1` 正式版并归档任务。
+
+## 2026-12-19 · 0.11.1 正式版（侧栏会话树）
+
+- rc.1 真机验收通过，发布准备提交 `2c12fd3` / tag `v0.11.1`；复核 `trellis-check` **PASS**；门禁 19 套全绿
+  （gui-psycho 74 / gui-psycho-panel 154 / gui-psycho-p4 89 / board-shape 21 / tui-render 72 + 其余），
+  typecheck/tsc -p gui/check-skill/diff-check 通过，`gui/lib/core.js` md5 `864a3af94f06780d1da3fd9f52904873`。
+- 发布：CI **50469749561 success**；dist-tags `latest: 0.11.1` / `next: 0.11.1`（已把 next 从 rc.1 同步到正式版）。
+- 安装：Linux `collab:active:v0.11.1`（features 全 true）；mac 2.6.4 CLI 安装 + 配置更新，cache 有
+  `collab@0.11.1`（package/toml 均 0.11.1），重启 Desktop 生效。任务归档。
