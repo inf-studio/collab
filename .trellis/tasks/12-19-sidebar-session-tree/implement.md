@@ -70,3 +70,11 @@
 - 独立复核首轮 FAIL（必改 2：reveal 签名提前锁定 / docs 误改 rc.1/rc.3 历史计数）→ 实现修复并由复核子代理复审 **PASS with nits**（历史计数恢复、当前段移到 §11.11.12 未发布小节并合并重复措辞）。
 - 门禁：`pnpm test` 19 套全绿（`gui-psycho` 74 / `gui-psycho-panel` 154 / `gui-psycho-p4` 89 / `board-shape` 21 / `tui-render` 72 + 其余）；`pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、`git diff --check` 全过；`gui/lib/core.js` parity 通过。
 - 版本/发布：本任务暂未 bump/发布（package 仍 0.11.0，CHANGELOG 未加发布段），待用户确认发布节奏。
+
+## 预发布记录（0.11.1-rc.1）
+
+- 用户决策：先发 `0.11.1-rc.1` 到 `next` 真机验收，通过后转 `0.11.1` 正式版。
+- 发布提交 `4890342` / tag `v0.11.1-rc.1`，CI **50467341694 success**；dist-tags `latest: 0.11.0` / `next: 0.11.1-rc.1`。
+- Linux 安装并 reload（`collab:active:v0.11.1-rc.1`，features 全 true）；mac 2.6.4 CLI `plugin add` + 配置更新，cache 有 `collab@0.11.1-rc.1`（package/toml 均 rc.1），待重启 Desktop 验收。
+- 复核：发布准备 `trellis-check` **PASS**（无必改项；9 文件版本/文档/测试一致，历史未篡改，门禁全绿，core md5 未变）。
+- 待真机确认：侧栏每工作区默认折叠（父行 `▸ N`）、展开/收起与缩进、当前/选中祖先链自动展开、手动收起跨轮询保持、归档组不变、中英文文案。

@@ -156,3 +156,13 @@
 - 门禁：`pnpm test` 19 套全绿（gui-psycho 74 / panel 154 / p4 89 / board-shape 21 / tui-render 72 + 其余）；`pnpm typecheck`、
   `tsc --noEmit -p gui`、`check-skill`、`git diff --check` 全过；`core.js` parity 通过。
 - 状态：实现已提交（见下一条 commit），**未 bump 版本/未发布**；待用户决定发布节奏（建议 `0.11.1`）与真机验收。
+
+## 2026-12-19 · 0.11.1-rc.1 预发布（侧栏会话树）
+
+- 用户选择先发 `0.11.1-rc.1` 到 `next` 真机验收。发布准备提交 `4890342` / tag `v0.11.1-rc.1`：
+  版本四处 bump；`CHANGELOG [0.11.1-rc.1]` + README/docs §11.11.12/spec 同步；`test/gui-psycho-panel.mjs` 版本字面量同步；
+  发布准备复核 `trellis-check` **PASS**；门禁 19 套全绿（gui-psycho-panel 154）、typecheck/tsc/check-skill/diff-check 通过；
+  `gui/lib/core.js` md5 `864a3af94f06780d1da3fd9f52904873` 未变。
+- 发布：CI **50467341694 success**；dist-tags `latest: 0.11.0` / `next: 0.11.1-rc.1`；Linux 安装并 reload
+  `collab:active:v0.11.1-rc.1`（features 全 true）；mac 2.6.4 CLI 安装 + 配置更新，cache 有 `collab@0.11.1-rc.1`，
+  待重启 Desktop 真机验收；通过后发 `0.11.1` 正式版并归档任务。
