@@ -63,6 +63,13 @@ export interface SnapshotSource {
    * database.
    */
   index?(): Promise<SnapshotIndex> | SnapshotIndex;
+  /**
+   * 0.11.x (sidebar archive actions): the configured protect list (built-in +
+   * user `protect`). Optional: a source without it derives **no** `protected`
+   * marker, so an older server / test keeps the exact previous payload shape.
+   * Read-only; no host call and no write.
+   */
+  protect?(): string[];
 }
 
 export interface SnapshotReader {
@@ -238,7 +245,8 @@ function toSession(
   info: SessionInfoLike,
   workspace: string | undefined,
   frozen?: SnapshotFreeze,
-  contract?: SnapshotContract
+  contract?: SnapshotContract,
+  protectedLine?: boolean
 ): SnapshotSession | undefined {
   const sid = String(info?.id ?? '');
   if (!sid) return undefined;
@@ -256,6 +264,9 @@ function toSession(
     ...(parent ? { parent: String(parent) } : {}),
     ...(archived ? { archived: true } : {}),
     ...(frozen ? { frozen } : {}),
+    // 0.11.x: optional read-only marker (self or an ancestor is in protect).
+    // Absent when not protected, so the previous payload shape stays intact.
+    ...(protectedLine ? { protected: true } : {}),
     // 0.9.7: optional — a session without a contract file omits the key entirely.
     ...(contract ? { contract } : {})
   };
@@ -397,10 +408,57 @@ export async function buildSnapshot(source: SnapshotSource, input?: unknown, now
     }
   }
 
+  // 0.11.x: read-only `protected` marker derived from the configured protect
+  // list + the listed `parent` chain (same boundary as frozen; no host call).
+  // Derivation is skipped entirely when the source omits `protect`.
+  let protectedSessions: Set<string> | null = null;
+  if (typeof source.protect === 'function') {
+    let protectIDs: string[] = [];
+    try {
+      const raw = source.protect();
+      if (Array.isArray(raw)) protectIDs = raw.map(id => String(id ?? '')).filter(Boolean);
+    } catch {
+      protectIDs = [];
+    }
+    if (protectIDs.length > 0) {
+      const protectedSet = new Set(protectIDs);
+      const parentOf = new Map(
+        listed.map(info => [String(info?.id ?? ''), String(info?.parentID ?? info?.parentId ?? '')] as const)
+      );
+      protectedSessions = new Set<string>();
+      for (const info of listed) {
+        const sid = String(info?.id ?? '');
+        if (!sid) continue;
+        if (protectedSet.has(sid)) {
+          protectedSessions.add(sid);
+          continue;
+        }
+        const seen = new Set<string>([sid]);
+        let parent = parentOf.get(sid) ?? '';
+        let depth = 0;
+        while (parent && depth < MAX_LINEAGE_DEPTH && !seen.has(parent)) {
+          seen.add(parent);
+          depth += 1;
+          if (protectedSet.has(parent)) {
+            protectedSessions.add(sid);
+            break;
+          }
+          parent = parentOf.get(parent) ?? '';
+        }
+      }
+    }
+  }
+
   const sessions = listed
     .map(info => {
       const sid = String(info?.id ?? '');
-      return toSession(info, workspace, frozenSessions.get(sid), sid ? toContract(sid, now) : undefined);
+      return toSession(
+        info,
+        workspace,
+        frozenSessions.get(sid),
+        sid ? toContract(sid, now) : undefined,
+        Boolean(protectedSessions && sid && protectedSessions.has(sid))
+      );
     })
     .filter((session): session is SnapshotSession => Boolean(session))
     .filter(session => (workspace ? !session.workspace || session.workspace === workspace : true))

@@ -68,6 +68,11 @@ export interface BoardSession {
    */
   parent?: string;
   archived: boolean;
+  /**
+   * 0.11.x: read-only protect marker passed through from the snapshot. Omitted
+   * when false so an older board JSON keeps its exact shape.
+   */
+  protected?: boolean;
   frozen?: SnapshotFreeze;
   /** Any of this session's hand-offs / queue items is `priority:"urgent"`. */
   urgent: boolean;
@@ -271,6 +276,7 @@ export function buildBoard(
         workspace: session.workspace || entry.workspace,
         ...(session.parent ? { parent: String(session.parent) } : {}),
         archived: Boolean(session.archived),
+        ...(session.protected ? { protected: true } : {}),
         ...(frozen ? { frozen } : {}),
         urgent:
           myHandoffs.some(handoff => handoff.priority === 'urgent') ||

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/opencode-plugin-ui.md", "reason": "Psychoscript GUI 槽位、稳定行/version、动作确认/Dialog 回退与测试约定"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "窗口本地 expanded/busy/armed 状态跨轮询保留与 UI 状态规则"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "复用 archiveAction / mergeArchive 单一归档路径，不重复实现写规则"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "RPC archive 可选 handoff 字段、core→index→GUI 跨层兼容与默认行为不变"}

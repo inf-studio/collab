@@ -12198,6 +12198,81 @@ expect(
 rmSync(join(ownerQueueDir, S108_PROT), { recursive: true, force: true });
 for (const sid of [S108_ME, S108_PEER, S108_RO]) delete sessions[sid];
 
+// ================== S109 (0.11.x: sidebar archive actions — record-level)
+// `collab.state.archive { target: bid, handoff: true }` only stamps/clears the
+// hand-off record's `archivedAt`; state / claim / receipt and sessions stay
+// untouched, invalid/missing bids are readable refusals, and the default
+// (no `handoff`) session archive path is unchanged.
+const S109_BID = 'b_00000000e9';
+const S109_ACTOR = 'ses_s109_actor';
+writeRaw(S109_BID, {
+  state: 'acked',
+  claim: { by: 'ses_human', at: nowMs, kind: 'human' },
+  receipt: { text: 'S109 receipt kept', at: nowMs },
+  workspace: WS_A,
+  title: 'S109 记录级归档'
+});
+const readS109 = () => JSON.parse(readFileSync(bcFile(S109_BID), 'utf8'));
+const s109Before = readS109();
+const s109PatchesBefore = archivedPatches.length;
+const s109A = await rpcHandlers.archive({ target: S109_BID, handoff: true, session: S109_ACTOR });
+const s109AfterA = readS109();
+expect(
+  'S109 handoff:true stamps only archivedAt (state/claim/receipt and host sessions untouched)',
+  s109A.ok === true &&
+    s109A.action === 'archive' &&
+    s109A.target === S109_BID &&
+    typeof s109AfterA.archivedAt === 'number' &&
+    s109AfterA.archivedAt > 0 &&
+    s109AfterA.state === s109Before.state &&
+    JSON.stringify(s109AfterA.claim) === JSON.stringify(s109Before.claim) &&
+    JSON.stringify(s109AfterA.receipt) === JSON.stringify(s109Before.receipt) &&
+    archivedPatches.length === s109PatchesBefore,
+  JSON.stringify({ ok: s109A.ok, target: s109A.target, archivedAt: s109AfterA.archivedAt, patches: archivedPatches.length - s109PatchesBefore })
+);
+const s109Stamp = s109AfterA.archivedAt;
+const s109B = await rpcHandlers.archive({ target: S109_BID, handoff: true, session: S109_ACTOR });
+const s109AfterB = readS109();
+expect(
+  'S109 handoff:true archive is idempotent (no second archivedAt write)',
+  s109B.ok === true && s109AfterB.archivedAt === s109Stamp && /幂等/.test(s109B.detail),
+  `${s109B.detail} / ${s109AfterB.archivedAt}`
+);
+const s109C = await rpcHandlers.archive({ target: S109_BID, handoff: true, restore: true, session: S109_ACTOR });
+const s109AfterC = readS109();
+expect(
+  'S109 handoff:true restore clears archivedAt and keeps state/claim/receipt',
+  s109C.ok === true &&
+    s109C.action === 'archive' &&
+    s109C.target === S109_BID &&
+    s109AfterC.archivedAt === undefined &&
+    s109AfterC.state === s109Before.state &&
+    JSON.stringify(s109AfterC.claim) === JSON.stringify(s109Before.claim) &&
+    JSON.stringify(s109AfterC.receipt) === JSON.stringify(s109Before.receipt) &&
+    archivedPatches.length === s109PatchesBefore,
+  JSON.stringify({ ok: s109C.ok, action: s109C.action, archivedAt: s109AfterC.archivedAt })
+);
+const s109D = await rpcHandlers.archive({ target: S109_BID, handoff: true, restore: true, session: S109_ACTOR });
+expect(
+  'S109 handoff:true restore is idempotent when the record is already open',
+  s109D.ok === true && readS109().archivedAt === undefined && /幂等/.test(s109D.detail),
+  s109D.detail
+);
+const s109AuditBefore = auditLines().length;
+const s109Missing = await rpcHandlers.archive({ target: 'b_00000000ff', handoff: true, session: S109_ACTOR });
+const s109Invalid = await rpcHandlers.archive({ target: 'not-a-bid', handoff: true, session: S109_ACTOR });
+const s109NoBid = await rpcHandlers.archive({ handoff: true, session: S109_ACTOR });
+expect(
+  'S109 handoff:true rejects missing/invalid/unknown bid with readable ok:false and zero writes',
+  s109Missing.ok === false && /没有/.test(s109Missing.detail) &&
+    s109Invalid.ok === false && /格式不合法/.test(s109Invalid.detail) &&
+    s109NoBid.ok === false && /需要 bid/.test(s109NoBid.detail) &&
+    !existsSync(bcFile('b_00000000ff')) &&
+    auditLines().length === s109AuditBefore + 3,
+  JSON.stringify({ missing: s109Missing.detail, invalid: s109Invalid.detail, noBid: s109NoBid.detail })
+);
+rmSync(bcFile(S109_BID), { force: true });
+
 // B1: a full suite run must never create or touch the operator's real message
 // log / projection (the 0.9.0 regression: 616 fixture messages in ~/.config).
 const realStampAfter = (() => {

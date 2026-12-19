@@ -912,7 +912,7 @@ OpenCode >=2.6.x Psychoscript：Server.RpcAsync          ctx.client.rpc(CollabSt
 
 | 位置 | 内容 |
 | --- | --- |
-| 命令 `collab.open`（0.5.1） | 命令面板与 **Settings → Shortcuts** 可见；默认键 `mod+shift+l`（与 TUI 的 `ctrl+shift+l` 同义），`/collab` 也可触发；`enabled` 跟随当前路由到的会话，仅在会话里可用；执行 = `ctx.layout.open("collab:main", session)`。**只有打开面板这一个动作** |
+| 命令 `collab.open`（0.5.1；中文标题现为「协作」） | 命令面板与 **Settings → Shortcuts** 可见；默认键 `mod+shift+l`（与 TUI 的 `ctrl+shift+l` 同义），`/collab` 也可触发；`enabled` 跟随当前路由到的会话，仅在会话里可用；执行 = `ctx.layout.open("collab:main", session)`。**只有打开面板这一个动作** |
 | 会话头计数条（0.5.1；0.6.0 起四个数） | `持有 N · 排队 M · 待受保护 K · 宿主排队 J`（与面板**同一个 store / 同一次 2 s 轮询**；口径见上文「四个数」），点一下开面板；无快照时**整条不渲染**（不显示 `0`），server 不可达时 `collab: n/a` 且仍可点（面板里有横幅与原因）。这次轮询带 `session: <路由会话>`，否则 `queue` 按契约恒为空；`宿主排队` 不经过 RPC，直接读宿主已同步的 `server.data.session.pending`（首次 `sync` 一次，失败静默 0） |
 | 标题栏 pill（0.5.2） | 常驻：无快照时就是 `collab`（**不显示 `0`**），有快照时 `collab N`（N = 租约 + 未闭环交接 + 本会话队列）。**有路由会话** → `ctx.layout.open("collab:main", session)`；**没有会话** → `ctx.toast.show` 弹「Collab GUI 已加载」（`probe.description` 含插件版本 / `id` / 面板 key / app 版本、platform 与数据源 `server=`）。它同时是本插件在窗口里的**自证**：弹得出来 = GUI 加载了，弹不出来 = 这个窗口没加载。只读（`toast.show` + `layout.open`） |
 | 数据源（0.5.3） | 快照请求走**当前路由会话所属服务器**：`ctx.sessions.current()?.server?.client`，缺失（老宿主 / 无 `server`）时回退 `ctx.client`。远端会话 → 远端服务器的 `collab.state.snapshot`（`session` 参数仍是该远端会话 id）；本机会话 → 本机 sidecar。跨服务器/跨会话切换**立即**以新 client 重请求，上一台服务器的迟到回包**丢弃**（见 §11.11.5）；面板顶部在远端时显示 `@<server.id>`，本机不显示（避免噪音） |
@@ -968,7 +968,7 @@ list: input => (input.open.includes(PANEL_TAB) ? [tab] : [])                    
 
 | 规则 | 行为 |
 | --- | --- |
-| **R1 入口判定** | `opened` 改为 `layout.state(...) === 'open'`；`undefined` / `closed` 都算未打开 → 「+」菜单重新提供「打开协作面板」 |
+| **R1 入口判定** | 0.4.2 起 `opened` 改为 `layout.state(...) === 'open'`；0.11.x 进一步移除 `+` 菜单项的 `opened` 判定，入口在任何 `PanelState` 下都常驻可见（标题中文「协作」），点击打开或聚焦现有面板（不关闭/不新增标签页） |
 | **R2 默认可见** | `list` 在 `options.autoOpen !== false`（默认 `true`）时**恒返回** `collab` 标签；置 `autoOpen:false` 则回到「只从 + 菜单打开」 |
 | **R3 不可达** | 默认展示 + RPC 被 reject 时显示「server 不可达：<原因>」，保留上一份快照，不崩 |
 
@@ -1015,8 +1015,7 @@ TUI 的 `sidebar.content` 只是一行静态 `<text>`，没有点击/展开。0.
    用户仍看到 `▾` 摘要行与正确数字；此时请用 `/collab` 看全量明细。这是宿主的槽位高度策略，
    插件侧不做高度协商（那会越过槽位边界）。
 
-不变的部分：`Panel` 的 `list` / `autoOpen` 语义、`MenuItem.opened === 'open'` 的判定、`ComposerPill`
-的显示条件与 0.4.2 完全一致；没有新增轮询——计数条与展开行都从已有 store / 已有快照派生。
+不变的部分：`Panel` 的 `list` / `autoOpen` 语义、`ComposerPill` 的显示条件与 0.4.2 完全一致（`MenuItem.opened === 'open'` 的判定在 0.11.x 已改为不设 `opened`，`+` 菜单常驻可见，见 §11.11.13）；没有新增轮询——计数条与展开行都从已有 store / 已有快照派生。
 0.6.0 只给快照**追加了可选字段**（`waiterAgeMs` / `staleWaiters` / `stale`，见上文）与四个数的口径，
 既有字段语义不变；`宿主排队` 读宿主已同步的数据，仍不是第二条 RPC 流。
 
@@ -1041,7 +1040,7 @@ TUI 的 `sidebar.content` 只是一行静态 `<text>`，没有点击/展开。0.
 | 步骤 | 看什么 | 说明 |
 | --- | --- | --- |
 | ① | Settings → Extensions → Plugins → **collab** 一行有没有 GUI 开关 | 有：关掉只影响视图，工具仍在；**没有**（且本机确实装了插件）：先做 ②–④ |
-| ② | 命令面板搜「collab」 | 能看到 `collab.open`「打开协作面板」= `Command` 已注册（0.5.1 起） |
+| ② | 命令面板搜「collab」 | 能看到 `collab.open`「协作」= `Command` 已注册（0.5.1 起；中文标题为重命名后的「协作」） |
 | ③ | 标题栏有没有 **`collab` pill** | 0.5.2 新增、常驻；无数据时就是 `collab`（不显示 `0`），有数据时 `collab N` |
 | ④ | **没有打开会话**时点 pill（或 `/collab` / `mod+shift+l`） | 弹「Collab GUI 已加载」toast = **GUI 确实加载了**；什么都不弹 = 这个窗口没加载本插件的 GUI |
 
@@ -1345,9 +1344,9 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 | 数据 | `ctx.GetService('Server').RpcAsync('collab.state','snapshot',{session?})`；2.6.4 HTTP 信封是 **请求 `{input}` → 响应 `{output}`**，`unwrapRpc` 同时兼容已解包快照 |
 | 刷新 | `ctx.CreateSignal().Fire()/Version()` 驱动；视图行用 `view.each(items,key,version,build)` 与 `view.Memo(key,version,build)` 保稳定 |
 | 图 | `ui.canvas`：**`viewBox` 是 `[width, height]` 二元组**（不是 SVG 四元组）；所有 `CanvasOp` 坐标要自己平移到视图坐标（world − box.x/box.y），命中测试仍用世界坐标 |
-| 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单 `opened` 应 `state !== 'closed'`（`listed` 也算已打开）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
+| 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单项 **不设 `opened`**（宿主因此在任何状态都提供入口；中文标题「协作」），点击调用 `OpenPanel` 打开或聚焦现有面板（不 toggle/close）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
 | 可见性 | 无 DOM `document.hidden`；订阅 `App.VisibilityChanged`：隐藏 stop、恢复 start（复用单 timer） |
-| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 109）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
+| i18n | `gui/locales/en.json` / `zh.json`（flat key，当前各 136，集合相等）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
 | 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头第四个数「宿主排队」显示 **`n/a`**（`header.na`，不再假 0；若宿主真有 `pending.list` 仍显示真实数字） |
 | 真机反馈（rc.2） | ① 看板：根列不滚动，`split` `align:"stretch"` + 侧栏/详情 `h:"full", minH:0` 各自有界滚动，footer 固定在底部不重叠；② 关系图：`canvasSizeOf(PanelProps.width)` 响应式（180–560 点、16:9），overlay 标签字号/高度随 `min(scaleX,scaleY)` 缩放；尺寸进 memo version；③ 宿主排队无 API 时显示 `n/a` |
 | 真机反馈（rc.3） | ① `ui.canvas` 默认**不裁切 `shapes`**（overlay 子节点会被宿主裁切）：声明 `clip: 6`（与 `radius: 6` 一致）把形状与 children 限制在画布圆角内，修复缩放/平移后空节点 + 图形越界；② `zoom≠1` 或 `pan≠{0,0}` 时图例行显示 `graph-reset` 按钮，恢复 1×/居中并清理按压/拖拽/双击状态；③ 节点 overlay 标签 `help` 用完整标题（会话 `title || id`、工作区 `baseName || 全局`），`GRAPH_LABEL_MAX` 截断不变 |
@@ -1423,6 +1422,36 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 `pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、`git diff --check` 全过；
 `gui/lib/core.js` 未手改，md5 仍为 `864a3af94f06780d1da3fd9f52904873`（parity 通过）；en/zh 各 109 key 且集合相等。
 `CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.1-rc.1 / 0.11.0-rc.* / 0.11.0 记录不改。
+
+#### 11.11.13 未发布：侧栏归档动作 / 受保护预过滤 / 中文入口改名与 `+` 菜单常驻（`12-20-sidebar-archive-actions`）
+
+- **记录级交接归档/恢复**：`collab.state.archive` 增加可选输入 `handoff?: bool`（methods 顺序仍严格为
+  `snapshot,escalate,freeze,unfreeze,archive`，白名单仍无 path/command/shell）；`handoff:true` 需合法 `bid`
+  且记录存在，只 `mergeArchive` 写/清 `archivedAt`（幂等，不碰 `state/claim/receipt` 与会话，不调用 host
+  session/archive，拒绝缺/非法/不存在 bid 为可读 `ok:false`）。`ActionReceipt.action` 仍是调用方法名 `archive`。
+- **未归属交接行交互**：`gui/lib/panel.js` 的「未闭环交接 · 未归属」拆为开放（只计 `!archived`）与默认折叠的
+  「已归档交接（N）· 未归属」；行可点击展开/收起（`orphan-handoff:<bid>`），摘要保留 bid/state/flags/age/title + `▸/▾`，
+  展开显示 from/claimBy/workspace（缺失 `-`）、复制 bid（`row.copiedBid`）与记录级归档/恢复按钮
+  （`orphan-handoff-archive:<bid>` / `orphan-handoff-restore:<bid>`）；`actions:false` 或缺少动作回调时隐藏写按钮
+  （展开/复制仍可用）。归档成功后开放列表隐藏/计数更新，行进入已归档折叠段并可恢复。
+- **一键归档已完成子会话**：候选仅限 `parent` 非空、active、非 `busy`、非当前路由/选中、`!protected`、无归属
+  handoffs、无 locks、无 queue 的会话；工作区标题按钮 `workspace-archive-children:<workspace>`、侧栏全局按钮
+  `archive-all-children`、父会话详情动作行 `action:archive-children`（全部层级同工作区后代、环保护、不含 root）。
+  `Dialog.ConfirmAsync` 确认或按 `scopeKey` 隔离的两击回退；执行时捕获名单逐个调用 `collab.state.archive`，单条失败
+  不中断并汇总 toast，失败保留原因，有成功仅 `store.load()` 一次；`actions:false` 隐藏全部批量按钮。
+- **受保护预过滤**：`SnapshotSource.protect?()` 可选，`src/index.ts` 传 `readConfig().protect`；`buildSnapshot` 用
+  listed `parent` 链（`MAX_LINEAGE_DEPTH`、环保护）派生可选 `protected:true`（无命中不写键，旧快照形状不变）；
+  `src/rpc.ts` output schema 声明可选 `protected`（不加入 required）；`BoardSession.protected?` 仅 true 时透传。
+  GUI 候选直接排除 protected（不进确认名单/不发 RPC/不计失败）；会话行展示 `[protected]` 徽标（`panel.badgeProtected`），
+  单会话归档按钮 disabled + `action.protected` help，`run('archive')` 对 snapshot-protected 亦防御性拒绝不发 RPC；
+  服务端 `archiveAction` 既有硬拒绝保留为最后防线。行/详情 version 纳入 `protected`，切换只重建该行。
+- **中文入口与 `+` 菜单**：中文 `panel.open` / `command.open` 统一为「协作」（与 `panel.title` 一致），
+  英文保持 `Open collab panel`；`gui/init.js` 的 `AddMenuItem('session.panel')` 删除 `opened` 回调，`+` 菜单在
+  `closed/listed/selected/visible` 任何状态都常驻可见，`run` 仍调 `OpenPanel`（已打开则聚焦，不 toggle/close、不新增标签页）。
+- **i18n/测试**：en/zh 各 136 key 且集合相等；`test/handoff-harness.mjs` 905 项（S109 记录级归档/恢复/幂等/拒绝）、
+  `test/snapshot-shape.mjs` 75 项、`test/board-shape.mjs` 22 项、`test/gui-psycho-panel.mjs` 187 项、
+  `test/gui-psycho-p4.mjs` 127 项（protected 单会话禁用/不发送、记录级与批量动作/回退/部分失败/刷新/稳定行/zh title、无 Dialog 行 version armed、选中 child 不进批量 RPC）。
+  不 bump 版本（保持 `0.11.1`）；`gui/lib/core.js` 由 `pnpm build` 重建，md5 `3e52e79d71f7dfbb83fab81fb863b3e9`（parity 通过）。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

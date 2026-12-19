@@ -456,8 +456,9 @@ const plugin: Plugin.Plugin = {
               : action === 'archive'
                 ? await archiveAction(actionContext, {
                     actor,
-                    bid: isBid(target) ? target : '',
-                    session: isBid(target) ? '' : target,
+                    handoff: input?.handoff === true,
+                    bid: input?.handoff === true ? target : isBid(target) ? target : '',
+                    session: input?.handoff === true ? '' : isBid(target) ? '' : target,
                     restore: input?.restore === true,
                     confirm: true
                   })
@@ -508,7 +509,10 @@ const plugin: Plugin.Plugin = {
       },
       // 0.6.0 (`collab_freeze`): live freezes → the optional `frozen` / `freeze`
       // markers. Read-only; an empty file is simply "nothing is frozen".
-      freezes: () => readFreezes()
+      freezes: () => readFreezes(),
+      // 0.11.x (sidebar archive actions): configured protect list (built-in +
+      // user) → optional read-only `protected` session marker. Read-only.
+      protect: () => readConfig().protect
     });
     const rpcDomain = (host as { rpc?: Plugin.Context['rpc'] }).rpc;
     const rpcRegistration = rpcDomain

@@ -1610,6 +1610,445 @@ function actionButtons(root) {
   );
 }
 
+/* ------------------------------------------------------- 2a. protected guard */
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({ dialog });
+  const protectedSession = { sid: 'ses_beta', title: 'Protected beta', protected: true };
+  const root = env.render(protectedSession);
+  const archive = actionButton(root, 'archive');
+  expect(
+    'protected session: archive button is disabled with action.protected help; other actions stay enabled',
+    archive?.props?.disabled === true &&
+      archive?.props?.help === 'Protected session cannot be archived' &&
+      actionButton(root, 'escalate')?.props?.disabled === false &&
+      actionButton(root, 'freeze')?.props?.disabled === false &&
+      actionButton(root, 'unfreeze')?.props?.disabled === false,
+    json({ archive: archive?.props, escalate: actionButton(root, 'escalate')?.props })
+  );
+  press(archive);
+  await flush();
+  expect(
+    'pressing a protected archive button sends no dialog/RPC and shows the refusal toast',
+    env.rpcCalls.length === 0 &&
+      env.dialog.calls.length === 0 &&
+      env.loads() === 0 &&
+      env.toasts.at(-1)?.title === 'Protected session cannot be archived' &&
+      env.toasts.at(-1)?.variant === 'error',
+    json({ calls: env.rpcCalls.length, dialogs: env.dialog.calls.length, toast: env.toasts.at(-1) })
+  );
+  // Direct run('archive', sid) is also refused defensively (snapshot lookup).
+  const snap = graphSnapshot();
+  snap.sessions.push({ sid: 'ses_prot_snap', title: 'Protected snap', agent: 'build', busy: false, workspace: '/data/project/alpha', protected: true });
+  const directEnv = actionEnv({ dialog: createDialogDouble(), snapshot: snap });
+  await directEnv.actions.run('archive', 'ses_prot_snap');
+  await flush();
+  expect(
+    'run("archive", sid) defensively refuses a snapshot-protected target without RPC',
+    directEnv.rpcCalls.length === 0 && directEnv.loads() === 0 && directEnv.toasts.at(-1)?.variant === 'error',
+    json({ rpc: directEnv.rpcCalls, toast: directEnv.toasts.at(-1) })
+  );
+}
+
+/* ==================================== 2b. HANDOFF + BATCH ARCHIVE ACTIONS == */
+
+console.log('\n2b. record-level handoff archive/restore + batch finished-child archive');
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({ dialog });
+  await env.actions.runHandoffArchive('b_open', false);
+  await flush();
+  const confirm = env.dialog.calls.at(-1);
+  expect(
+    'handoff archive confirms (destructive) and calls collab.state.archive {target:bid, handoff:true}',
+    confirm?.kind === 'confirm' &&
+      confirm.opts.title === 'Archive hand-off b_open?' &&
+      confirm.opts.body.includes('archivedAt') &&
+      confirm.opts.confirmLabel === 'Archive hand-off' &&
+      confirm.opts.destructive === true &&
+      env.rpcCalls.length === 1 &&
+      env.rpcCalls[0].rpcId === 'collab.state' &&
+      env.rpcCalls[0].method === 'archive' &&
+      json(env.rpcCalls[0].input) === json({ target: 'b_open', handoff: true, session: 'ses_alpha' }),
+    json({ confirm: confirm?.opts, call: env.rpcCalls[0] })
+  );
+  expect(
+    'handoff archive success shows toast + detail and refreshes the store once',
+    env.toasts.at(-1)?.title === 'Archive hand-off done' &&
+      env.toasts.at(-1)?.description === 'archive ok → b_open' &&
+      env.toasts.at(-1)?.variant === 'success' &&
+      env.loads() === 1,
+    json(env.toasts.at(-1))
+  );
+
+  await env.actions.runHandoffArchive('b_open', true);
+  await flush();
+  const restoreConfirm = env.dialog.calls.at(-1);
+  expect(
+    'handoff restore confirms non-destructively and sends restore:true with handoff:true',
+    restoreConfirm?.opts?.title === 'Restore hand-off b_open?' &&
+      restoreConfirm?.opts?.destructive === false &&
+      restoreConfirm?.opts?.confirmLabel === 'Restore hand-off' &&
+      json(env.rpcCalls.at(-1).input) ===
+        json({ target: 'b_open', handoff: true, restore: true, session: 'ses_alpha' }) &&
+      env.toasts.at(-1)?.title === 'Restore hand-off done' &&
+      env.loads() === 2,
+    json({ confirm: restoreConfirm?.opts, call: env.rpcCalls.at(-1), loads: env.loads() })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  dialog.confirm = false;
+  const env = actionEnv({ dialog });
+  await env.actions.runHandoffArchive('b_open', false);
+  await flush();
+  expect(
+    'cancelling handoff archive writes nothing, toasts nothing and does not refresh',
+    env.rpcCalls.length === 0 && env.toasts.length === 0 && env.loads() === 0,
+    json({ rpc: env.rpcCalls, toasts: env.toasts })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) =>
+      okResponse({ ok: false, action: method, target: input.target, detail: '拒绝归档：受保护记录' })
+  });
+  await env.actions.runHandoffArchive('b_prot', false);
+  await flush();
+  expect(
+    'a refused handoff archive shows an error toast with the server detail and does not refresh',
+    env.toasts.at(-1)?.title === 'Archive hand-off failed' &&
+      env.toasts.at(-1)?.description === '拒绝归档：受保护记录' &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 0,
+    json(env.toasts.at(-1))
+  );
+}
+
+{
+  const env = actionEnv({ dialog: null });
+  await env.actions.runHandoffArchive('b_a', false);
+  await flush();
+  expect(
+    'without a dialog the first handoff archive click only arms (keyed by bid, 0 writes)',
+    env.rpcCalls.length === 0 &&
+      json(env.actions.armed) === json({ id: 'archiveHandoff', sid: 'b_a', kind: 'handoff' }) &&
+      env.toasts.at(-1)?.title === 'Archive hand-off' &&
+      env.toasts.at(-1)?.variant === 'default',
+    json({ armed: env.actions.armed, toast: env.toasts.at(-1) })
+  );
+  await env.actions.runHandoffArchive('b_b', false);
+  await flush();
+  expect(
+    'arming one bid does not execute another bid (target isolation; first click on b only arms b)',
+    env.rpcCalls.length === 0 &&
+      json(env.actions.armed) === json({ id: 'archiveHandoff', sid: 'b_b', kind: 'handoff' }),
+    json({ armed: env.actions.armed, rpc: env.rpcCalls })
+  );
+  await env.actions.runHandoffArchive('b_b', true);
+  await flush();
+  expect(
+    'archive arm does not count as a restore arm (action id is part of the key)',
+    env.rpcCalls.length === 0 &&
+      json(env.actions.armed) === json({ id: 'restoreHandoff', sid: 'b_b', kind: 'handoff' }),
+    json(env.actions.armed)
+  );
+  // Re-arm archive and execute b_b on its second click.
+  await env.actions.runHandoffArchive('b_b', false);
+  await flush();
+  await env.actions.runHandoffArchive('b_b', false);
+  await flush();
+  expect(
+    'the second click on the same bid executes the record-level archive with handoff:true',
+    env.rpcCalls.length === 1 &&
+      env.rpcCalls[0].method === 'archive' &&
+      json(env.rpcCalls[0].input) === json({ target: 'b_b', handoff: true, session: 'ses_alpha' }) &&
+      env.actions.armed === null,
+    json(env.rpcCalls[0])
+  );
+}
+
+{
+  const gate = deferred();
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      await gate.promise;
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'ok' });
+    }
+  });
+  const pending = env.actions.runHandoffArchive('b_busy', false);
+  await flush();
+  expect('handoff archive sets busy while in flight', env.actions.busy === 'archiveHandoff');
+  const second = env.actions.runHandoffArchive('b_other', false);
+  const batch = env.actions.runArchiveChildren(['ses_x'], { scopeKey: 'all' });
+  await flush();
+  expect(
+    'busy blocks re-entry for handoff and batch actions (no second RPC)',
+    env.rpcCalls.length === 1 && env.actions.armed === null,
+    `${env.rpcCalls.length} call(s)`
+  );
+  gate.resolve();
+  await pending;
+  await second;
+  await batch;
+  await flush();
+  expect('handoff busy clears after completion', env.actions.busy === null && env.loads() === 1);
+}
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({ dialog });
+  const result = await env.actions.runArchiveChildren(
+    [
+      { sid: 'ses_c1', title: 'Child one' },
+      { sid: 'ses_c2', title: 'Child two' }
+    ],
+    { scopeKey: 'workspace:/data/project/alpha', scopeLabel: 'alpha' }
+  );
+  await flush();
+  const confirm = env.dialog.calls.at(-1);
+  expect(
+    'batch archive confirms once with count + target summary (destructive) and archives each captured sid in order',
+    confirm?.kind === 'confirm' &&
+      confirm.opts.title === 'Archive 2 finished child sessions?' &&
+      confirm.opts.body.includes('Child one, Child two') &&
+      confirm.opts.confirmLabel === 'Archive finished children' &&
+      confirm.opts.destructive === true &&
+      env.rpcCalls.length === 2 &&
+      json(env.rpcCalls.map(call => call.input)) ===
+        json([
+          { target: 'ses_c1', session: 'ses_alpha' },
+          { target: 'ses_c2', session: 'ses_alpha' }
+        ]) &&
+      json(result) === json({ ok: 2, failed: 0, total: 2 }),
+    json({ confirm: confirm?.opts, calls: env.rpcCalls, result })
+  );
+  expect(
+    'all-success batch shows a summary toast and refreshes the store exactly once',
+    env.toasts.at(-1)?.title === 'Archived 2 child sessions' &&
+      env.toasts.at(-1)?.variant === 'success' &&
+      env.loads() === 1,
+    json({ toast: env.toasts.at(-1), loads: env.loads() })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      if (input.target === 'ses_c2') {
+        return okResponse({ ok: false, action: method, target: 'ses_c2', detail: '拒绝归档：受保护会话' });
+      }
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'ok' });
+    }
+  });
+  const result = await env.actions.runArchiveChildren(['ses_c1', 'ses_c2', 'ses_c3'], {
+    scopeKey: 'all',
+    scopeLabel: 'Global'
+  });
+  await flush();
+  expect(
+    'a refused session in the batch does not interrupt the rest; summary toast counts ok/failed and keeps the detail',
+    result.ok === 2 &&
+      result.failed === 1 &&
+      result.total === 3 &&
+      env.rpcCalls.length === 3 &&
+      env.toasts.at(-1)?.title === 'Archived 2/3 · 1 failed' &&
+      env.toasts.at(-1)?.description === '拒绝归档：受保护会话' &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 1,
+    json({ result, toast: env.toasts.at(-1), calls: env.rpcCalls.length, loads: env.loads() })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      if (input.target === 'ses_throw') throw new Error('server unreachable');
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'ok' });
+    }
+  });
+  const result = await env.actions.runArchiveChildren(['ses_throw', 'ses_ok'], { scopeKey: 'all' });
+  await flush();
+  expect(
+    'a thrown RPC is counted as a failure and the next target still runs',
+    result.ok === 1 &&
+      result.failed === 1 &&
+      env.rpcCalls.length === 2 &&
+      env.toasts.at(-1)?.description?.includes('server unreachable') &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 1,
+    json({ result, toast: env.toasts.at(-1) })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) =>
+      okResponse({ ok: false, action: method, target: input.target, detail: '全部受保护' })
+  });
+  const result = await env.actions.runArchiveChildren(['ses_a', 'ses_b'], { scopeKey: 'all' });
+  await flush();
+  expect(
+    'all-failed batch reports 0/2 · all failed, keeps the first detail and does not refresh',
+    result.ok === 0 &&
+      result.failed === 2 &&
+      env.toasts.at(-1)?.title === 'Archived 0/2 · all failed' &&
+      env.toasts.at(-1)?.description === '全部受保护' &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 0,
+    json({ result, toast: env.toasts.at(-1), loads: env.loads() })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  dialog.confirm = false;
+  const env = actionEnv({ dialog });
+  const result = await env.actions.runArchiveChildren(['ses_a'], { scopeKey: 'all' });
+  await flush();
+  expect(
+    'cancelling the batch confirmation writes nothing and does not refresh',
+    result === undefined && env.rpcCalls.length === 0 && env.loads() === 0 && env.toasts.length === 0,
+    json({ rpc: env.rpcCalls, toasts: env.toasts })
+  );
+}
+
+{
+  const env = actionEnv({ dialog: null });
+  await env.actions.runArchiveChildren(['ses_a'], { scopeKey: 'workspace:/a' });
+  await flush();
+  expect(
+    'without a dialog the first batch click only arms (keyed by scopeKey)',
+    env.rpcCalls.length === 0 &&
+      json(env.actions.armed) === json({ id: 'archiveChildren', sid: 'workspace:/a', kind: 'bulk' }) &&
+      env.toasts.at(-1)?.title === 'Archive finished children' &&
+      env.toasts.at(-1)?.variant === 'default',
+    json({ armed: env.actions.armed, toast: env.toasts.at(-1) })
+  );
+  await env.actions.runArchiveChildren(['ses_b'], { scopeKey: 'workspace:/b' });
+  await flush();
+  expect(
+    'an arm in one scope does not execute another scope (scope isolation)',
+    env.rpcCalls.length === 0 &&
+      json(env.actions.armed) === json({ id: 'archiveChildren', sid: 'workspace:/b', kind: 'bulk' }),
+    json({ armed: env.actions.armed, rpc: env.rpcCalls })
+  );
+  await env.actions.runArchiveChildren(['ses_b', 'ses_c'], { scopeKey: 'workspace:/b' });
+  await flush();
+  expect(
+    'the second click in the same scope archives the captured list',
+    env.rpcCalls.length === 2 &&
+      json(env.rpcCalls.map(call => call.input)) ===
+        json([
+          { target: 'ses_b', session: 'ses_alpha' },
+          { target: 'ses_c', session: 'ses_alpha' }
+        ]) &&
+      env.loads() === 1,
+    json(env.rpcCalls)
+  );
+}
+
+{
+  // Parent-detail action button: appears only with candidate descendants; memo
+  // version follows candidate membership; busy disables and blocks re-entry.
+  const dialog = createDialogDouble();
+  const gate = deferred();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      await gate.promise;
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'ok' });
+    }
+  });
+  const view = createFakeView();
+  const session = { sid: 'ses_beta', title: 'Beta parent' };
+  const children = [
+    { sid: 'ses_c1', title: 'Child one' },
+    { sid: 'ses_c2', title: 'Child two' }
+  ];
+  const first = env.actions.render({ view, props: {}, session, deps: {}, childTargets: children });
+  expect(
+    'parent detail action row appends action:archive-children with count after the four fixed buttons',
+    json(actionButtons(first)) === json(['escalate', 'freeze', 'unfreeze', 'archive', 'archive-children']) &&
+      actionButton(first, 'archive-children').props.text === 'Archive finished children (2)' &&
+      actionButton(first, 'archive-children').props.disabled === false,
+    json(actionButtons(first))
+  );
+  const noChildren = env.actions.render({ view, props: {}, session, deps: {}, childTargets: [] });
+  expect(
+    'no candidate descendants renders only the four fixed buttons (no archive-children)',
+    json(actionButtons(noChildren)) === json(['escalate', 'freeze', 'unfreeze', 'archive'])
+  );
+  const versionSame = env.actions.version(session, children);
+  const versionFewer = env.actions.version(session, [children[0]]);
+  const view2 = createFakeView();
+  env.actions.render({ view: view2, props: {}, session, deps: {}, childTargets: clone(children) });
+  env.actions.render({ view: view2, props: {}, session, deps: {}, childTargets: clone(children) });
+  const memoHit = view2.memoCalls.at(-1);
+  expect(
+    'candidate count change changes the action version (rebuild), unchanged candidates hit memo',
+    versionSame !== versionFewer && memoHit?.hit === true,
+    json({ versionSame, versionFewer, memoHit })
+  );
+
+  const pending = env.actions.runArchiveChildren(children, { scopeKey: 'session:ses_beta', scopeLabel: 'Beta parent' });
+  await flush();
+  const busyRoot = env.actions.render({ view: createFakeView(), props: {}, session, deps: {}, childTargets: children });
+  expect(
+    'during a batch archive the archive-children button is disabled and busy prevents re-entry',
+    env.actions.busy === 'archive-children' &&
+      actionButton(busyRoot, 'archive-children').props.disabled === true &&
+      actionButton(busyRoot, 'archive').props.disabled === true,
+    json({ busy: env.actions.busy, disabled: actionButton(busyRoot, 'archive-children')?.props?.disabled })
+  );
+  const blocked = env.actions.runArchiveChildren(['ses_other'], { scopeKey: 'all' });
+  await flush();
+  expect('a second batch call while busy sends nothing', env.rpcCalls.length === 1, `${env.rpcCalls.length} call(s)`);
+  gate.resolve();
+  await pending;
+  await blocked;
+  await flush();
+  const doneRoot = env.actions.render({ view: createFakeView(), props: {}, session, deps: {}, childTargets: children });
+  expect(
+    'after the batch completes busy clears and the row re-enables its buttons',
+    env.actions.busy === null &&
+      actionButton(doneRoot, 'archive-children').props.disabled === false &&
+      env.loads() === 1,
+    json({ busy: env.actions.busy, loads: env.loads() })
+  );
+}
+
+{
+  const snap = graphSnapshot();
+  snap.actions = false;
+  const env = actionEnv({ snapshot: snap });
+  const view = createFakeView();
+  const root = env.actions.render({
+    view,
+    props: {},
+    session: { sid: 'ses_beta', title: 'Beta' },
+    deps: {},
+    childTargets: [{ sid: 'ses_c1', title: 'Child' }]
+  });
+  expect(
+    'actions:false renders no action row or archive-children button (no RPC)',
+    root === null && env.rpcCalls.length === 0
+  );
+}
+
 /* ============================================== 3. PANEL INTEGRATION ======= */
 
 console.log('\n3. panel integration + stable-row memo across polls');
@@ -1741,6 +2180,308 @@ console.log('\n3. panel integration + stable-row memo across polls');
     })
   );
   ctxWrap.dispose();
+}
+
+/* ------------------------------- 3b. sidebar handoff archive via init.js ---- */
+{
+  const fakeUi2 = createFakeUi();
+  const loader2 = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi2.ui
+    }
+  });
+  const i18n2 = createFakeI18n('en');
+  const toasts2 = [];
+  const services2 = {
+    I18n: i18n2.service,
+    Layout: { OpenPanel: () => {}, PanelState: () => 'closed' },
+    Toast: { Show: spec => toasts2.push(spec) },
+    Tabs: { Open: () => 'tab_1' },
+    System: { CopyText: () => {} },
+    App: { Version: '2.6.4', Platform: 'linux' },
+    Dialog: { ConfirmAsync: async () => true, PromptAsync: async () => 'reason' }
+  };
+  const snapshot2 = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root', agent: 'build', busy: false, workspace: '/data/project/alpha' }
+    ],
+    locks: [],
+    queue: [],
+    handoffs: [
+      {
+        bid: 'b_orphan',
+        state: 'acked',
+        ageMs: 5000,
+        from: 'ses_x',
+        claimBy: 'ses_y',
+        workspace: '/data/project/alpha',
+        title: '孤儿交接'
+      }
+    ]
+  };
+  const routed2 = fakeSession('ses_root', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap2 = createFakeCtx({
+    session: routed2,
+    list: [routed2],
+    services: services2,
+    rpc: async (rpcId, method, input) => {
+      if (method === 'snapshot') return okResponse(snapshot2);
+      return okResponse({ ok: true, action: method, target: input.target, detail: '仅归档交接记录' });
+    }
+  });
+  loader2.fromRoot('gui/init.js').setup(ctxWrap2.ctx);
+  await flush();
+  const panelSpec2 = ctxWrap2.registrations.find(item => item.kind === 'panel').spec;
+  const props2 = { sessionId: 'ses_root', placement: 'side', width: 900, height: 720 };
+  const view2 = createFakeView();
+  const first2 = panelSpec2.render(view2, props2);
+  const row2 = findByKey(first2, 'orphan-handoff-row:b_orphan');
+  press(row2);
+  const expanded2 = panelSpec2.render(view2, props2);
+  const archiveBtn2 = findByKey(expanded2, 'orphan-handoff-archive:b_orphan');
+  press(archiveBtn2);
+  await flush();
+  expect(
+    'init.js wires the sidebar orphan archive button through collab.state.archive {target:bid, handoff:true}',
+    ctxWrap2.serverService.calls.some(
+      call =>
+        call.rpcId === 'collab.state' &&
+        call.method === 'archive' &&
+        json(call.input) === json({ target: 'b_orphan', handoff: true, session: 'ses_root' })
+    ) &&
+      toasts2.some(
+        toast =>
+          toast.title === 'Archive hand-off done' &&
+          toast.description === '仅归档交接记录' &&
+          toast.variant === 'success'
+      ) &&
+      ctxWrap2.serverService.calls.filter(call => call.method === 'snapshot').length >= 2,
+    json({ calls: ctxWrap2.serverService.calls.map(call => [call.method, call.input]), toasts: toasts2 })
+  );
+  ctxWrap2.dispose();
+}
+
+/* ---------------------- 3c. no-dialog handoff arm via real init.js ------ */
+{
+  const fakeUi3 = createFakeUi();
+  const loader3 = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi3.ui
+    }
+  });
+  const i18n3 = createFakeI18n('en');
+  const toasts3 = [];
+  const services3 = {
+    I18n: i18n3.service,
+    Layout: { OpenPanel: () => {}, PanelState: () => 'closed' },
+    Toast: { Show: spec => toasts3.push(spec) },
+    Tabs: { Open: () => 'tab_1' },
+    System: { CopyText: () => {} },
+    App: { Version: '2.6.4', Platform: 'linux' }
+    // no Dialog: the two-click arm fallback is the real path under test
+  };
+  const snapshot3 = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_other', title: 'Other workspace', agent: 'build', busy: false, workspace: '/data/project/beta' }
+    ],
+    locks: [],
+    queue: [],
+    handoffs: [
+      {
+        bid: 'b_orphan',
+        state: 'acked',
+        ageMs: 5000,
+        from: 'ses_x',
+        claimBy: 'ses_y',
+        workspace: '/data/project/alpha',
+        title: '孤儿交接'
+      },
+      {
+        bid: 'b_arch',
+        state: 'acked',
+        ageMs: 6000,
+        from: 'ses_z',
+        claimBy: '',
+        workspace: '/data/project/alpha',
+        title: '已归档交接',
+        archived: true
+      }
+    ]
+  };
+  const routed3 = fakeSession('ses_root', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap3 = createFakeCtx({
+    session: routed3,
+    list: [routed3],
+    services: services3,
+    rpc: async (rpcId, method, input) => {
+      if (method === 'snapshot') return okResponse(snapshot3);
+      return okResponse({ ok: true, action: method, target: input.target, detail: '仅归档交接记录' });
+    }
+  });
+  loader3.fromRoot('gui/init.js').setup(ctxWrap3.ctx);
+  await flush();
+  const panelSpec3 = ctxWrap3.registrations.find(item => item.kind === 'panel').spec;
+  const props3 = { sessionId: 'ses_root', placement: 'side', width: 900, height: 720 };
+  const view3 = createFakeView();
+  const sidebar3Of = calls =>
+    calls.find(call => call.keys.some(key => String(key).startsWith('workspace:')));
+  const render3 = () => {
+    fakeUi3.eachCalls.length = 0;
+    const root = panelSpec3.render(view3, props3);
+    return { root, sidebar: sidebar3Of(fakeUi3.eachCalls) };
+  };
+  const archiveCalls3 = () =>
+    ctxWrap3.serverService.calls.filter(call => call.method === 'archive');
+  const changedRows3 = (before, after) =>
+    before.keys.filter((key, index) => {
+      const at = after.keys.indexOf(key);
+      return at >= 0 && after.versions[at] !== before.versions[index];
+    });
+
+  const initial3 = render3();
+  press(findByKey(initial3.root, 'orphan-handoff-row:b_orphan'));
+  const expanded3 = render3();
+  press(findByKey(expanded3.root, 'orphan:archived-handoffs-toggle'));
+  const folded3 = render3();
+  press(findByKey(folded3.root, 'orphan-archived-handoff-row:b_arch'));
+  const baseline3 = render3();
+
+  press(findByKey(baseline3.root, 'orphan-handoff-archive:b_orphan'));
+  await flush();
+  const armed3 = render3();
+  expect(
+    'no-dialog first handoff archive click updates only that row version and shows the real armed label (0 RPC)',
+    json(changedRows3(baseline3.sidebar, armed3.sidebar)) === json(['orphan-handoff:b_orphan']) &&
+      findByKey(armed3.root, 'orphan-handoff-archive:b_orphan')?.props.text ===
+        'Click again: Archive hand-off' &&
+      archiveCalls3().length === 0,
+    json({
+      changed: changedRows3(baseline3.sidebar, armed3.sidebar),
+      label: findByKey(armed3.root, 'orphan-handoff-archive:b_orphan')?.props.text,
+      calls: archiveCalls3().map(call => call.input)
+    })
+  );
+  press(findByKey(armed3.root, 'orphan-handoff-archive:b_orphan'));
+  await flush();
+  expect(
+    'second handoff archive click sends collab.state.archive {target:bid, handoff:true}',
+    json(archiveCalls3().map(call => call.input)) ===
+      json([{ target: 'b_orphan', handoff: true, session: 'ses_root' }]),
+    json(archiveCalls3().map(call => call.input))
+  );
+
+  const beforeRestore3 = render3();
+  press(findByKey(beforeRestore3.root, 'orphan-handoff-restore:b_arch'));
+  await flush();
+  const armedRestore3 = render3();
+  expect(
+    'no-dialog first handoff restore click updates only that archived row version and shows the armed label (0 new RPC)',
+    json(changedRows3(beforeRestore3.sidebar, armedRestore3.sidebar)) ===
+      json(['orphan-archived-handoff:b_arch']) &&
+      findByKey(armedRestore3.root, 'orphan-handoff-restore:b_arch')?.props.text ===
+        'Click again: Restore hand-off' &&
+      archiveCalls3().length === 1,
+    json({
+      changed: changedRows3(beforeRestore3.sidebar, armedRestore3.sidebar),
+      label: findByKey(armedRestore3.root, 'orphan-handoff-restore:b_arch')?.props.text,
+      calls: archiveCalls3().map(call => call.input)
+    })
+  );
+  press(findByKey(armedRestore3.root, 'orphan-handoff-restore:b_arch'));
+  await flush();
+  expect(
+    'second handoff restore click sends collab.state.archive {target:bid, handoff:true, restore:true}',
+    json(archiveCalls3().map(call => call.input).at(-1)) ===
+      json({ target: 'b_arch', handoff: true, restore: true, session: 'ses_root' }) &&
+      archiveCalls3().length === 2,
+    json(archiveCalls3().map(call => call.input))
+  );
+  ctxWrap3.dispose();
+}
+
+/* ---------------------- 3d. selected child excluded from batch RPC via init.js */
+{
+  const fakeUi4 = createFakeUi();
+  const loader4 = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi4.ui
+    }
+  });
+  const i18n4 = createFakeI18n('en');
+  const services4 = {
+    I18n: i18n4.service,
+    Layout: { OpenPanel: () => {}, PanelState: () => 'closed' },
+    Toast: { Show: () => {} },
+    Tabs: { Open: () => 'tab_1' },
+    System: { CopyText: () => {} },
+    App: { Version: '2.6.4', Platform: 'linux' },
+    Dialog: { ConfirmAsync: async () => true, PromptAsync: async () => 'reason' }
+  };
+  const snapshot4 = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_child_idle', title: 'Idle child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_child_grand', title: 'Grandchild', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_child_idle' }
+    ],
+    locks: [],
+    queue: [],
+    handoffs: []
+  };
+  const routed4 = fakeSession('ses_root', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap4 = createFakeCtx({
+    session: routed4,
+    list: [routed4],
+    services: services4,
+    rpc: async (rpcId, method, input) => {
+      if (method === 'snapshot') return okResponse(snapshot4);
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'archive ok' });
+    }
+  });
+  loader4.fromRoot('gui/init.js').setup(ctxWrap4.ctx);
+  await flush();
+  const panelSpec4 = ctxWrap4.registrations.find(item => item.kind === 'panel').spec;
+  const props4 = { sessionId: 'ses_root', placement: 'side', width: 900, height: 720 };
+  const view4 = createFakeView();
+  const render4 = () => panelSpec4.render(view4, props4);
+  const initial4 = render4();
+  press(findByKey(initial4, 'session-tree-toggle'));
+  const treeOpen4 = render4();
+  press(findByKey(treeOpen4, 'session-row:ses_child_idle'));
+  const selected4 = render4();
+  const global4 = findByKey(selected4, 'archive-all-children');
+  const alpha4 = findByKey(selected4, 'workspace-archive-children:/data/project/alpha');
+  expect(
+    'selected child is excluded from workspace/global batch counts in the real init panel',
+    alpha4?.props.text === 'Archive finished children (1)' &&
+      global4?.props.text === 'Archive all finished children (1)',
+    json({ alpha: alpha4?.props?.text, global: global4?.props?.text })
+  );
+  press(global4);
+  await flush();
+  const archiveCalls4 = ctxWrap4.serverService.calls.filter(call => call.method === 'archive');
+  expect(
+    'confirming the batch never sends RPC for the selected child (only remaining candidates)',
+    json(archiveCalls4.map(call => call.input)) ===
+      json([{ target: 'ses_child_grand', session: 'ses_root' }]),
+    json(archiveCalls4.map(call => call.input))
+  );
+  ctxWrap4.dispose();
 }
 
 /* ------------------------------------------------------------------ summary */

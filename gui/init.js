@@ -51,8 +51,22 @@ module.exports = plugin.defineWindow((ctx) => {
     slots: {
       graph: (/** @type {any} */ entry) => graphState.render(entry),
       actions: (/** @type {any} */ entry) => actionState.render(entry),
-      version: (/** @type {any} */ session, /** @type {any} */ props) =>
-        `${graphState.version(session, props)}|${actionState.version(session)}`
+      version: (
+        /** @type {any} */ session,
+        /** @type {any} */ props,
+        /** @type {any[]} */ children
+      ) => `${graphState.version(session, props)}|${actionState.version(session, children)}`,
+      handoffArchive: (/** @type {string} */ bid, /** @type {boolean} */ restore) => {
+        actionState.runHandoffArchive(bid, restore);
+      },
+      archiveChildren: (
+        /** @type {any[]} */ targets,
+        /** @type {any} */ opts
+      ) => {
+        actionState.runArchiveChildren(targets, opts);
+      },
+      actionUi: () => actionState.uiState(),
+      sidebarVersion: (/** @type {string} */ scopeKey) => actionState.sidebarVersion(scopeKey)
     }
   };
 
@@ -102,19 +116,15 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   });
 
+  // Always offered in the host's + menu, in every PanelState (closed / listed
+  // / selected / visible): no `opened` predicate, so the host never hides it.
+  // Clicking opens or focuses the existing panel (never toggles/closes it and
+  // never adds a second tab).
   ctx.AddMenuItem({
     menu: 'session.panel',
     id: 'open',
     title: t('panel.open'),
     icon: 'lock',
-    opened: sessionId => {
-      try {
-        const stateValue = ctx.GetService('Layout').PanelState(PANEL_ID, sessionId);
-        return stateValue !== 'closed';
-      } catch {
-        return false;
-      }
-    },
     run: sessionId => openOrProbe(sessionId)
   });
 

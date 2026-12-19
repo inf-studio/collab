@@ -436,6 +436,31 @@ expect(
   })
 );
 
+// 8. protected is passed through only when true (old board JSON unchanged).
+const protectedSnap = {
+  at: now,
+  reachable: true,
+  sessions: [
+    { sid: 'ses_prot', title: 'protected', agent: 'build', busy: false, workspace: wsA, protected: true },
+    { sid: 'ses_plain', title: 'plain', agent: 'build', busy: false, workspace: wsA }
+  ],
+  locks: [],
+  handoffs: [],
+  queue: []
+};
+const protectedBoard = buildBoard(protectedSnap, [], now);
+const protectedRows = new Map(protectedBoard.flatMap(group => group.sessions).map(row => [row.sid, row]));
+expect(
+  'BD protected is passed through only when true (unprotected rows keep the old board JSON shape)',
+  protectedRows.get('ses_prot')?.protected === true &&
+    !Object.prototype.hasOwnProperty.call(protectedRows.get('ses_plain'), 'protected') &&
+    !Object.prototype.hasOwnProperty.call(oldSession, 'protected'),
+  JSON.stringify({
+    protected: protectedRows.get('ses_prot')?.protected,
+    plainHasKey: Object.prototype.hasOwnProperty.call(protectedRows.get('ses_plain'), 'protected')
+  })
+);
+
 const failed = checks.filter(check => !check.ok);
 console.log(`\n=== ${checks.length - failed.length}/${checks.length} board checks passed`);
 if (failed.length) {

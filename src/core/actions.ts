@@ -867,6 +867,13 @@ export interface ArchiveInput {
   bid?: string;
   session?: string;
   restore?: boolean;
+  /**
+   * 0.11.x (sidebar archive actions): record-level archive/restore of a
+   * hand-off (`archivedAt` only) instead of archiving a session. Requires a
+   * valid `bid` that exists; never touches the host session, `state`, `claim`
+   * or `receipt`.
+   */
+  handoff?: boolean;
   confirm?: boolean;
 }
 
@@ -908,6 +915,68 @@ export async function archiveAction(actions: ActionContext, input: ArchiveInput)
   const bid = String(input.bid ?? '').trim();
   const sessionRaw = String(input.session ?? '').trim();
   const restore = input.restore === true;
+
+  // Record-level archive/restore (`handoff:true`): only the hand-off record's
+  // `archivedAt` is stamped/cleared — no host session is read or patched, and
+  // `state` / `claim` / `receipt` stay exactly as they are on disk.
+  if (input.handoff === true) {
+    if (!bid) throw invalid('记录级归档需要 bid（交接单 id b_…）');
+    if (!isValidBid(bid)) {
+      throw invalid(`bid 格式不合法：${JSON.stringify(bid)}（期望 b_ 8–32 位十六进制）`);
+    }
+    const record = readBroadcast(bid);
+    if (!record) {
+      throw invalid(`没有 ${bid} 的记录（可能拼错，或已过 7 天保留期被清理）`);
+    }
+    const label = restore ? '恢复交接记录（archivedAt 清空）' : '归档交接记录（archivedAt）';
+    const targetLine =
+      `目标: ${record.bid}  state=${String(record.state ?? 'open')}  ` +
+      `标题="${truncate(record.title ?? '(untitled)', 60)}"`;
+    const already = Boolean(record.archivedAt);
+    if (input.confirm !== true) {
+      const lines = [
+        '未执行（confirm 不为 true，仅预览）。记录级归档只写交接记录的 archivedAt，不删记录、不改 state / claim / receipt、不动会话。',
+        targetLine,
+        `动作: ${label}`,
+        `当前 archivedAt=${record.archivedAt ? fmtTime(record.archivedAt) : '-'}`,
+        '确认后在同样参数下传 confirm:true。'
+      ];
+      return actionResult({ action, target: record.bid, preview: true, detail: '仅预览（未写入）', lines });
+    }
+    let stamped = false;
+    if (!restore && already) {
+      // Idempotent: the record is already archived; no second write.
+    } else if (restore && !already) {
+      // Idempotent: the record is not archived; no write needed.
+    } else {
+      const merged = mergeArchive(record.bid, restore ? null : Date.now());
+      if (!merged) {
+        const failed = [
+          `记录级${restore ? '恢复' : '归档'}失败：记录 ${record.bid} 已不存在（可能已过保留期被清理）`,
+          targetLine,
+          '未做任何修改。'
+        ];
+        return actionResult({ action, target: record.bid, ok: false, detail: failed[0], lines: failed });
+      }
+      stamped = true;
+    }
+    const lines = [
+      stamped
+        ? `${restore ? '已恢复交接记录' : '已归档交接记录'}：${record.bid}`
+        : `${restore ? '交接记录当前未归档' : '交接记录当前已归档'}（幂等，未重复写入）：${record.bid}`,
+      targetLine,
+      `动作: ${label}`,
+      stamped
+        ? `archivedAt: ${restore ? '清空' : fmtTime(Date.now())}（state / claim / receipt 未变）`
+        : 'archivedAt: 未变（幂等）',
+      '注: 仅归档交接记录，不改 state / claim / receipt，不改会话；restore:true 可恢复。'
+    ];
+    const detail = stamped
+      ? `${restore ? '已恢复' : '已归档'}交接记录 → ${record.bid}`
+      : `${restore ? '交接记录当前未归档' : '交接记录当前已归档'}（幂等，未重复写入）→ ${record.bid}`;
+    return actionResult({ action, target: record.bid, detail, lines });
+  }
+
   if (!bid && !sessionRaw) {
     throw invalid('collab_archive 需要 bid（取该单领取的会话）或 session（直接指定会话 id）之一');
   }

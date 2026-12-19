@@ -175,6 +175,12 @@ export interface SnapshotSession {
    */
   archived?: boolean;
   /**
+   * 0.11.x (sidebar archive actions): read-only `protected` marker — the
+   * session or one of its listed ancestors is in the protect list. Optional
+   * and **absent when not protected** (older servers omit it too).
+   */
+  protected?: boolean;
+  /**
    * 0.9.7 (`11-21-collab-board-contract`): the session's contract, read-only
    * from `collab-contract/<sid>.json`. **Optional and absent when there is no
    * usable contract file** — an older server never sends it, and a session that
@@ -383,6 +389,8 @@ export const CollabState = {
                 frozen: obj({ scope: str, target: str, until: num, reason: str }, ['until', 'reason']),
                 // 0.6.0 (board): optional archived flag (absence = false).
                 archived: bool,
+                // 0.11.x: optional read-only protect marker (absence = false).
+                protected: bool,
                 // 0.9.7 (`11-21-collab-board-contract`): the contract block. Every
                 // face is optional and omitted when empty (an older server sends
                 // none of it, and a session without a contract file gets no key).
@@ -527,7 +535,7 @@ export const CollabState = {
       output: actionOutput
     },
     archive: {
-      input: obj({ target: str, restore: bool, session: str }),
+      input: obj({ target: str, restore: bool, handoff: bool, session: str }),
       output: actionOutput
     }
   },

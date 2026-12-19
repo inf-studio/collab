@@ -524,6 +524,62 @@ expect(
     return keys.includes('target') && keys.includes('session') && !keys.some(key => /path|command|shell/i.test(key));
   })
 );
+expect(
+  'C2 archive declares the optional handoff flag for record-level archive/restore (methods unchanged)',
+  Boolean(CollabState?.methods?.archive?.input?.properties?.handoff) &&
+    !CollabState?.methods?.archive?.input?.required?.includes('handoff') &&
+    Object.keys(CollabState.methods).join(',') === 'snapshot,escalate,freeze,unfreeze,archive',
+  JSON.stringify(CollabState?.methods?.archive?.input)
+);
+
+/* ------------------------------------------------- 7. protected derivation */
+{
+  const protSessions = [
+    ...sessions,
+    { id: 'ses_subchild', agent: 'build', title: 'sub child', parentID: 'ses_sub', location: { directory: wsA } },
+    { id: 'ses_neighbor', agent: 'build', title: 'neighbor', parentID: 'ses_a1', location: { directory: wsA } },
+    { id: 'ses_cyc1', agent: 'build', title: 'cycle 1', parentID: 'ses_cyc2', location: { directory: wsA } },
+    { id: 'ses_cyc2', agent: 'build', title: 'cycle 2', parentID: 'ses_cyc1', location: { directory: wsA } }
+  ];
+  const protSource = {
+    ...source,
+    sessions: async input =>
+      protSessions.filter(session => (input?.directory ? session.location.directory === input.directory : true)),
+    protect: () => ['ses_sub', 'ses_cyc1']
+  };
+  const protSnapshot = await buildSnapshot(protSource, {}, now);
+  const bySid = new Map(protSnapshot.sessions.map(session => [session.sid, session]));
+  expect(
+    'C2 protect list derives optional protected: self + descendant inherit, adjacent/non-protected omit the key',
+    bySid.get('ses_sub')?.protected === true &&
+      bySid.get('ses_subchild')?.protected === true &&
+      Object.prototype.hasOwnProperty.call(bySid.get('ses_subchild'), 'protected') &&
+      !('protected' in bySid.get('ses_a1')) &&
+      !('protected' in bySid.get('ses_neighbor')),
+    JSON.stringify(['ses_sub', 'ses_subchild', 'ses_a1', 'ses_neighbor'].map(sid => [sid, bySid.get(sid)?.protected]))
+  );
+  expect(
+    'C2 protected derivation is cycle-safe (two-node parent cycle terminates with both marked)',
+    bySid.get('ses_cyc1')?.protected === true && bySid.get('ses_cyc2')?.protected === true,
+    JSON.stringify([bySid.get('ses_cyc1')?.protected, bySid.get('ses_cyc2')?.protected])
+  );
+  const plain = await buildSnapshot(source, {}, now);
+  expect(
+    'C2 a source without protect() keeps the exact previous shape (no protected key anywhere)',
+    plain.sessions.every(session => !Object.prototype.hasOwnProperty.call(session, 'protected'))
+  );
+  const emptyProtect = await buildSnapshot({ ...source, protect: () => [] }, {}, now);
+  expect(
+    'C2 an empty protect list adds no protected key',
+    emptyProtect.sessions.every(session => !Object.prototype.hasOwnProperty.call(session, 'protected'))
+  );
+  const snapSchema = CollabState?.methods?.snapshot?.output?.properties?.sessions?.items ?? {};
+  expect(
+    'C2 snapshot schema declares optional protected on sessions (not in required)',
+    Boolean(snapSchema.properties?.protected) && !snapSchema.required?.includes('protected'),
+    JSON.stringify({ protected: snapSchema.properties?.protected, required: snapSchema.required })
+  );
+}
 const output = CollabState?.methods?.snapshot?.output ?? {};
 expect(
   'C2 the output schema declares every field the panel reads',
@@ -642,9 +698,11 @@ if (existsSync(manifestPath) && existsSync(initPath)) {
       /autoOpen\s*!==\s*false/.test(initSource) &&
       /!autoOpen[\s\S]{0,200}!openList\.includes\(PANEL_ID\)/.test(initSource)
   );
+  const menuBlock = /ctx\.AddMenuItem\(\{([\s\S]*?)\n\s*\}\);/.exec(initSource)?.[1] || '';
   expect(
-    'C2 GUI treats listed/selected/visible panel states as opened (only closed is closed)',
-    initSource.includes("!== 'closed'")
+    'C2 + menu item has no opened predicate, so it stays available in every PanelState',
+    menuBlock.includes("menu: 'session.panel'") && !/\bopened\s*:/.test(menuBlock),
+    menuBlock.trim().slice(0, 160)
   );
 }
 

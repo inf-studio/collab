@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+### Added
+
+- **侧栏归档动作（`12-20-sidebar-archive-actions`）**：未归属交接行可展开/复制 bid，并做**记录级归档/恢复**
+  （`collab.state.archive {target:bid, handoff:true}` 只写/清 `archivedAt`，不改 `state/claim/receipt` 或会话，幂等；
+  开放列表隐藏后进入默认折叠的「已归档交接」段）。**一键归档已完成子会话**三入口（工作区头 / 侧栏全局 / 父会话动作行）：
+  仅计入 idle、未归档、非当前路由/侧栏选中、无未决交接/锁/queue、非受保护的子会话；确认后逐条归档，失败不中断并汇总 toast，
+  有成功仅刷新一次 store；`actions:false` 隐藏写按钮。`collab.state.methods` 顺序和白名单不变。
+- **受保护预过滤**：快照可选只读 `protected`（`SnapshotSource.protect?()` 可选，protect 名单 + `parent` 祖先链
+  cycle-safe 派生；无命中不写键，旧形状不变；RPC schema 可选、`BoardSession.protected?` 仅 true 透传），GUI 候选直接排除
+  protected、会话行显示 `[protected]`、单会话归档按钮禁用 + 防御性不发 RPC；服务端硬拒绝保留。
+- **i18n/测试**：en/zh 各 136 key 且集合相等；`test/handoff-harness.mjs` 905、`test/snapshot-shape.mjs` 75、
+  `test/board-shape.mjs` 22、`test/gui-psycho-panel.mjs` 187、`test/gui-psycho-p4.mjs` 127；`gui/lib/core.js`
+  由 `pnpm build` 重建（md5 `3e52e79d71f7dfbb83fab81fb863b3e9`，parity 通过）。不 bump 版本。
+
+### Changed
+
+- **中文入口改名 + `+` 菜单常驻**：中文 `panel.open` / `command.open` 改为「协作」（与 `panel.title` 一致；英文保持
+  `Open collab panel`）；`gui/init.js` 的 `session.panel` 菜单项删除 `opened` 回调，`+` 菜单在
+  `closed/listed/selected/visible` 任何状态都提供「协作」，点击打开或聚焦现有面板（不关闭/不新增标签页）。
+
 ## [0.11.1] - 2026-12-19
 
 > **正式版（dist-tag `latest`）**：侧栏看板按 `parent` 组织会话树（默认折叠 + 当前/选中祖先链自动展开）；

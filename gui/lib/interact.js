@@ -173,26 +173,50 @@ function jumpToSession(ctx, store, t, sid, failKey) {
 }
 
 /**
- * Copies a sid (`System.CopyText` is synchronous in 2.6.x — `void`) and toasts
- * the outcome. A throw from the host service becomes the failure toast.
+ * Copies `value` (`System.CopyText` is synchronous in 2.6.x — `void`) and
+ * toasts the outcome with the given catalog keys. A throw from the host
+ * service becomes the failure toast.
+ * @param {any} ctx
+ * @param {(key: string, args?: Record<string, any>) => string} t
+ * @param {string} value
+ * @param {{ copiedKey: string, failedKey: string }} keys
+ */
+function copyValue(ctx, t, value, keys) {
+  const text = String(value ?? '');
+  try {
+    const system = ctx.GetService('System');
+    system.CopyText(text);
+    toastShow(ctx, { title: t(keys.copiedKey), description: text, variant: 'success' });
+  } catch {
+    toastShow(ctx, { title: t(keys.failedKey), variant: 'error' });
+  }
+}
+
+/**
+ * Copies a sid and toasts the outcome (legacy `row.copied` wording).
  * @param {any} ctx
  * @param {(key: string, args?: Record<string, any>) => string} t
  * @param {string} sid
  */
 function copySid(ctx, t, sid) {
-  const text = String(sid ?? '');
-  try {
-    const system = ctx.GetService('System');
-    system.CopyText(text);
-    toastShow(ctx, { title: t('row.copied'), description: text, variant: 'success' });
-  } catch {
-    toastShow(ctx, { title: t('row.copyFailed'), variant: 'error' });
-  }
+  copyValue(ctx, t, sid, { copiedKey: 'row.copied', failedKey: 'row.copyFailed' });
+}
+
+/**
+ * Copies a hand-off `bid` and toasts the outcome (`row.copiedBid`).
+ * @param {any} ctx
+ * @param {(key: string, args?: Record<string, any>) => string} t
+ * @param {string} bid
+ */
+function copyBid(ctx, t, bid) {
+  copyValue(ctx, t, bid, { copiedKey: 'row.copiedBid', failedKey: 'row.copyBidFailed' });
 }
 
 module.exports = {
   LOCAL_SERVER,
+  copyBid,
   copySid,
+  copyValue,
   createT,
   getService,
   jumpToSession,

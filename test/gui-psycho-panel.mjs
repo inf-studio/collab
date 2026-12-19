@@ -252,6 +252,9 @@ function findNode(root, predicate) {
   });
   return hit;
 }
+function findByKey(root, key) {
+  return findNode(root, node => node && node.props && node.props.key === key);
+}
 function findAll(root, predicate) {
   const out = [];
   walk(root, node => {
@@ -369,8 +372,17 @@ console.log('\n1. locale catalogs + i18n');
   i18n.setLocale('zh');
   expect(
     'zh catalog switches copy and plural forms',
-    i18n.t('panel.title') === '协作' && i18n.t('pill.held', { count: 3 }) === '锁 3'
+    i18n.t('panel.title') === '协作' &&
+      i18n.t('panel.open') === '协作' &&
+      i18n.t('command.open') === '协作' &&
+      i18n.t('pill.held', { count: 3 }) === '锁 3'
   );
+  i18n.setLocale('en');
+  expect(
+    'en panel/command open labels stay unchanged while key sets match',
+    i18n.t('panel.open') === 'Open collab panel' && i18n.t('command.open') === 'Open collab panel'
+  );
+  i18n.setLocale('zh');
 }
 
 /* ------------------------------------------------------- 2. entries + init */
@@ -498,16 +510,31 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     layoutStates.ses_c = 'listed';
     layoutStates.ses_d = 'closed';
     expect(
-      'menu.opened treats listed/selected/visible as open and only closed as not',
-      menu.opened('ses_a') === true &&
-        menu.opened('ses_b') === true &&
-        menu.opened('ses_c') === true &&
-        menu.opened('ses_d') === false
+      'menu item has no opened predicate, so the host keeps it in the + menu in every PanelState',
+      typeof menu.opened !== 'function' &&
+        !('opened' in menu) &&
+        ['ses_a', 'ses_b', 'ses_c', 'ses_d'].every(
+          sid => menu.opened === undefined || menu.opened(sid) === false
+        ),
+      json({ opened: typeof menu.opened, keys: Object.keys(menu) })
+    );
+    calls.openPanel.length = 0;
+    for (const sid of ['ses_a', 'ses_b', 'ses_c', 'ses_d']) menu.run(sid);
+    const stateCalls = calls.openPanel.slice();
+    expect(
+      'menu.run calls Layout.OpenPanel in every PanelState (already open => focus existing panel)',
+      stateCalls.length === 4 &&
+        stateCalls.every(
+          (call, index) =>
+            call.panelId === 'main' &&
+            json(call.options) === json({ sessionId: ['ses_a', 'ses_b', 'ses_c', 'ses_d'][index], instance: 'main' })
+        ),
+      json(stateCalls)
     );
     calls.openPanel.length = 0;
     menu.run('ses_beta');
     expect(
-      'menu.run(sid) opens the panel for that session',
+      'menu.run(sid) opens/focuses the panel for that session in every state (no toggle/close)',
       calls.openPanel.length === 1 &&
         calls.openPanel[0].panelId === 'main' &&
         json(calls.openPanel[0].options) === json({ sessionId: 'ses_beta', instance: 'main' }),
@@ -520,6 +547,26 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
       calls.openPanel.length === 1 && json(calls.openPanel[0].options) === json({ instance: 'main' }),
       json(calls.openPanel)
     );
+  }
+
+  {
+    const zhI18n = createFakeI18n('zh');
+    const zhHost = createFakeCtx({
+      session,
+      list: [session],
+      services: { ...services, I18n: zhI18n.service },
+      rpc: async () => okResponse(snapshot)
+    });
+    loader.fromRoot('gui/init.js').setup(zhHost.ctx);
+    await flush();
+    const zhMenu = zhHost.registrations.find(item => item.kind === 'menu-item')?.spec;
+    const zhCommand = zhHost.registrations.find(item => item.kind === 'command')?.spec;
+    expect(
+      'zh locale + menu and command titles are both 协作',
+      zhMenu?.title === '协作' && zhCommand?.title === '协作',
+      json({ menu: zhMenu?.title, command: zhCommand?.title })
+    );
+    zhHost.dispose();
   }
 
   {
@@ -826,6 +873,7 @@ function makePanelEnv(options = {}) {
     calls,
     store,
     state,
+    slots: options.slots,
     setTabResult(value) {
       tabResult = value;
     },
@@ -841,7 +889,8 @@ function renderEnv(env, props = {}, view = createFakeView()) {
     ctx: env.ctx,
     store: env.store,
     state: env.state,
-    t: env.i18n.t
+    t: env.i18n.t,
+    ...(env.slots ? { slots: env.slots } : {})
   });
   return { root, eachCalls: fakeUi.eachCalls.slice(), view };
 }
@@ -1707,6 +1756,494 @@ const toggleOf = (root, sid) => {
 }
 
 /* ------------------------------------------------- 4. row interactions + gone */
+
+
+/* ------------------------- 3c. orphan hand-off actions + bulk archive ------- */
+
+console.log('\n3c. orphan hand-off actions + finished-child archive entries');
+
+function orphanFixture() {
+  return {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_child_idle', title: 'Idle child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_child_grand', title: 'Grand child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_child_idle' },
+      { sid: 'ses_child_busy', title: 'Busy child', agent: 'explore', busy: true, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_child_handoff', title: 'Handoff child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_child_lock', title: 'Lock child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_current_child', title: 'Current child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_child_arch', title: 'Archived child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root', archived: true },
+      { sid: 'ses_child_protected', title: 'Protected child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root', protected: true },
+      { sid: 'ses_beta_root', title: 'Beta root', agent: 'build', busy: false, workspace: '/data/project/beta' },
+      { sid: 'ses_beta_child', title: 'Beta child', agent: 'explore', busy: false, workspace: '/data/project/beta', parent: 'ses_beta_root' },
+      { sid: 'ses_beta_cross', title: 'Cross parent child', agent: 'explore', busy: false, workspace: '/data/project/beta', parent: 'ses_root' }
+    ],
+    locks: [
+      { resource: 'named:child-lock', kind: 'named', mode: 'exclusive', holders: ['ses_child_lock'], waiters: 0, waiting: [], expiresInMs: 60000 }
+    ],
+    handoffs: [
+      {
+        bid: 'b_child_handoff',
+        state: 'open',
+        ageMs: 1000,
+        from: 'ses_root',
+        claimBy: 'ses_child_handoff',
+        workspace: '/data/project/alpha',
+        title: 'Owns child?'
+      },
+      {
+        bid: 'b_open',
+        state: 'acked',
+        ageMs: 2000,
+        from: 'ses_x',
+        claimBy: 'ses_y',
+        workspace: '/data/project/alpha',
+        title: '孤儿开放'
+      },
+      {
+        bid: 'b_plain',
+        state: 'open',
+        ageMs: 3000,
+        title: '缺字段'
+      },
+      {
+        bid: 'b_arch',
+        state: 'acked',
+        ageMs: 4000,
+        from: 'ses_z',
+        claimBy: '',
+        workspace: '/data/project/alpha',
+        title: '孤儿归档',
+        archived: true
+      }
+    ],
+    queue: []
+  };
+}
+
+function actionSlotsDouble() {
+  const state = { busy: null, armed: null, enabled: true };
+  const calls = { handoffArchive: [], archiveChildren: [] };
+  return {
+    state,
+    calls,
+    slots: {
+      handoffArchive: (bid, restore) => calls.handoffArchive.push({ bid, restore }),
+      archiveChildren: (targets, opts) =>
+        calls.archiveChildren.push({ sids: targets.map(target => String(target.sid)), opts }),
+      actionUi: () => state,
+      sidebarVersion: scope =>
+        json([
+          String(scope),
+          state.busy,
+          state.armed && state.armed.sid === scope ? state.armed : null,
+          state.enabled
+        ])
+    }
+  };
+}
+
+{
+  const double = actionSlotsDouble();
+  const env = makePanelEnv({ snapshot: orphanFixture(), slots: double.slots });
+  const first = renderEnv(env, WIDE);
+  const text = collectText(first.root);
+  const sidebar = sidebarOf(first.eachCalls);
+  expect(
+    'R1.3 orphan hand-offs split open/archived: open head counts only unarchived, archived fold is collapsed by default',
+    text.includes('Open hand-offs (2) · unclaimed') &&
+      text.includes('Archived hand-offs (1) · unclaimed') &&
+      sidebar.keys.includes('orphan-handoff:b_open') &&
+      !sidebar.keys.includes('orphan-archived-handoff:b_arch') &&
+      !collectText(first.root).includes('孤儿归档'),
+    json(sidebar.keys.filter(key => String(key).startsWith('orphan')))
+  );
+
+  const openRow = findNode(first.root, node => node.props?.key === 'orphan-handoff-row:b_open');
+  expect(
+    'R1.1 orphan hand-off row is a clickable box with ▸ summary (bid/state/flags/age/title)',
+    openRow &&
+      openRow.props.role === 'button' &&
+      typeof openRow.props.onPress === 'function' &&
+      collectText(openRow).includes('▸') &&
+      collectText(openRow).includes('b_open') &&
+      collectText(openRow).includes('acked') &&
+      collectText(openRow).includes('孤儿开放') &&
+      collectText(openRow).includes('2s'),
+    collectText(openRow).slice(0, 120)
+  );
+  press(openRow);
+  expect('R1.1 pressing the row toggles expanded state (orphan-handoff:<bid>)', env.state.isExpanded('orphan-handoff:b_open') === true);
+  const expanded = renderEnv(env, WIDE);
+  const expandedText = collectText(expanded.root);
+  expect(
+    'R1.1 expanded row shows from/claimBy/workspace, ▾ indicator, copy + archive buttons',
+    expandedText.includes('▾') &&
+      expandedText.includes('from: ses_x') &&
+      expandedText.includes('claimant: ses_y') &&
+      expandedText.includes('workspace: /data/project/alpha') &&
+      findByKey(expanded.root, 'orphan-handoff-copy:b_open') &&
+      findByKey(expanded.root, 'orphan-handoff-archive:b_open'),
+    expandedText.slice(0, 240)
+  );
+  env.calls.copy.length = 0;
+  env.calls.toasts.length = 0;
+  press(findByKey(expanded.root, 'orphan-handoff-copy:b_open'));
+  expect(
+    'R1.1 copy bid uses System.CopyText and toasts row.copiedBid',
+    env.calls.copy.at(-1) === 'b_open' &&
+      env.calls.toasts.at(-1)?.title === 'Hand-off id copied' &&
+      env.calls.toasts.at(-1)?.description === 'b_open' &&
+      env.calls.toasts.at(-1)?.variant === 'success',
+    json(env.calls.toasts.at(-1))
+  );
+  press(findByKey(expanded.root, 'orphan-handoff-archive:b_open'));
+  expect(
+    'R1.2 archive button requests record-level archive for that bid (restore=false)',
+    json(double.calls.handoffArchive) === json([{ bid: 'b_open', restore: false }]),
+    json(double.calls.handoffArchive)
+  );
+
+  // missing fields render `-` placeholders
+  press(findNode(expanded.root, node => node.props?.key === 'orphan-handoff-row:b_plain'));
+  const plain = renderEnv(env, WIDE);
+  const plainRow = findNode(plain.root, node => node.props?.key === 'orphan-handoff-row:b_plain');
+  expect(
+    'R1.1 missing from/claimBy/workspace show placeholder dashes',
+    collectText(plainRow).includes('from: -') &&
+      collectText(plainRow).includes('claimant: -') &&
+      collectText(plainRow).includes('workspace: -'),
+    collectText(plainRow)
+  );
+
+  // archived fold expands, archived row expands, restore button works.
+  press(findNode(plain.root, node => node.props?.key === 'orphan:archived-handoffs-toggle'));
+  expect('R1.3 archived hand-offs fold toggles (default collapsed, state key orphan-archived-handoffs)', env.state.isExpanded('orphan-archived-handoffs') === true);
+  const archivedOpen = renderEnv(env, WIDE);
+  const archivedSidebar = sidebarOf(archivedOpen.eachCalls);
+  expect(
+    'R1.3 expanded archived fold shows archived row with [archived] and restore button after expand',
+    archivedSidebar.keys.includes('orphan-archived-handoff:b_arch') &&
+      collectText(findNode(archivedOpen.root, node => node.props?.key === 'orphan-archived-handoff-row:b_arch')).includes('[archived]') &&
+      !findByKey(archivedOpen.root, 'orphan-handoff-restore:b_arch'),
+    json(archivedSidebar.keys.filter(key => String(key).startsWith('orphan')))
+  );
+  press(findNode(archivedOpen.root, node => node.props?.key === 'orphan-archived-handoff-row:b_arch'));
+  const archivedExpanded = renderEnv(env, WIDE);
+  const restoreBtn = findByKey(archivedExpanded.root, 'orphan-handoff-restore:b_arch');
+  expect('R1.2 archived row exposes a restore button (no archive button)', restoreBtn && !findByKey(archivedExpanded.root, 'orphan-handoff-archive:b_arch'));
+  press(restoreBtn);
+  expect(
+    'R1.2 restore button requests record-level restore for that bid',
+    json(double.calls.handoffArchive.at(-1)) === json({ bid: 'b_arch', restore: true }),
+    json(double.calls.handoffArchive)
+  );
+
+  // after archive poll: open count drops, archived count grows, row moves
+  const moved = orphanFixture();
+  moved.handoffs.find(handoff => handoff.bid === 'b_open').archived = true;
+  env.store.set({ data: moved, at: NOW + 2000 });
+  const afterMove = renderEnv(env, WIDE);
+  const movedText = collectText(afterMove.root);
+  const movedSidebar = sidebarOf(afterMove.eachCalls);
+  expect(
+    'R1.3 archiving moves the row from open list to archived fold and updates both counts',
+    movedText.includes('Open hand-offs (1) · unclaimed') &&
+      movedText.includes('Archived hand-offs (2) · unclaimed') &&
+      movedSidebar.keys.includes('orphan-archived-handoff:b_open') &&
+      !movedSidebar.keys.some(key => key === 'orphan-handoff:b_open') &&
+      afterMove.root !== undefined,
+    json(movedSidebar.keys.filter(key => String(key).startsWith('orphan')))
+  );
+}
+
+{
+  const double = actionSlotsDouble();
+  const snap = orphanFixture();
+  snap.actions = false;
+  const env = makePanelEnv({ snapshot: snap, slots: double.slots });
+  env.state.toggleExpanded('orphan-handoff:b_open');
+  env.state.toggleExpanded('orphan-archived-handoffs');
+  env.state.toggleExpanded('orphan-handoff:b_arch');
+  const rendered = renderEnv(env, WIDE);
+  expect(
+    'R1.4 actions:false hides every orphan write button (copy/expand stay available)',
+    findByKey(rendered.root, 'orphan-handoff-copy:b_open') &&
+      !findByKey(rendered.root, 'orphan-handoff-archive:b_open') &&
+      !findByKey(rendered.root, 'orphan-handoff-restore:b_arch'),
+    json(double.calls)
+  );
+
+  const withoutSlots = makePanelEnv({ snapshot: orphanFixture() });
+  withoutSlots.state.toggleExpanded('orphan-handoff:b_open');
+  const noSlotRender = renderEnv(withoutSlots, WIDE);
+  expect(
+    'R1.4 without any action callback the row still expands/copies read-only (no archive/restore button)',
+    findByKey(noSlotRender.root, 'orphan-handoff-copy:b_open') &&
+      !findByKey(noSlotRender.root, 'orphan-handoff-archive:b_open'),
+    'no slots'
+  );
+}
+
+{
+  // Candidate filtering + three entry points + stable rows
+  const double = actionSlotsDouble();
+  const captured = [];
+  const slots = {
+    ...double.slots,
+    actions: entry => {
+      captured.push(entry);
+      return fakeUi.ui.col({ key: 'slot-actions' }, []);
+    }
+  };
+  const env = makePanelEnv({ snapshot: orphanFixture(), slots });
+  env.state.select('ses_root');
+  const props = { sessionId: 'ses_current_child', placement: 'side', width: 900, height: 720 };
+  const rendered = renderEnv(env, props);
+  const alphaButton = findByKey(rendered.root, 'workspace-archive-children:/data/project/alpha');
+  const betaButton = findByKey(rendered.root, 'workspace-archive-children:/data/project/beta');
+  const globalButton = findByKey(rendered.root, 'archive-all-children');
+  expect(
+    'R2.2 workspace/global archive-children buttons show candidate counts (busy/archived/current/handoff/lock excluded)',
+    alphaButton?.props.text === 'Archive finished children (2)' &&
+      betaButton?.props.text === 'Archive finished children (2)' &&
+      globalButton?.props.text === 'Archive all finished children (4)' &&
+      typeof alphaButton?.props.onPress === 'function',
+    json({ alpha: alphaButton?.props?.text, beta: betaButton?.props?.text, global: globalButton?.props?.text })
+  );
+
+  press(alphaButton);
+  press(betaButton);
+  press(globalButton);
+  const calls = double.calls.archiveChildren;
+  expect(
+    'R2.2 workspace buttons target only their workspace; global targets every workspace stably',
+    json(calls[0]) ===
+      json({
+        sids: ['ses_child_grand', 'ses_child_idle'],
+        opts: { scopeKey: 'workspace:/data/project/alpha', scopeLabel: 'alpha' }
+      }) &&
+      json(calls[1]) ===
+        json({
+          sids: ['ses_beta_child', 'ses_beta_cross'],
+          opts: { scopeKey: 'workspace:/data/project/beta', scopeLabel: 'beta' }
+        }) &&
+      json(calls[2]?.sids) ===
+        json(['ses_child_grand', 'ses_child_idle', 'ses_beta_child', 'ses_beta_cross']) &&
+      calls[2]?.opts?.scopeKey === 'all',
+    json(calls)
+  );
+
+  const actionEntry = captured.at(-1);
+  expect(
+    'R2.2 parent detail slot receives only multi-level descendant candidates (root excluded)',
+    actionEntry &&
+      json(actionEntry.childTargets.map(session => session.sid)) ===
+        json(['ses_child_grand', 'ses_child_idle']),
+    json(actionEntry?.childTargets?.map(session => session.sid))
+  );
+
+  // Locally selected idle child is excluded from workspace/global candidates
+  // (same exclusion as the routed current session), and returns when cleared.
+  double.calls.archiveChildren.length = 0;
+  env.state.select('ses_child_idle');
+  const selectedRender = renderEnv(env, props);
+  const selectedAlpha = findByKey(selectedRender.root, 'workspace-archive-children:/data/project/alpha');
+  const selectedBeta = findByKey(selectedRender.root, 'workspace-archive-children:/data/project/beta');
+  const selectedGlobal = findByKey(selectedRender.root, 'archive-all-children');
+  expect(
+    'R2.1 locally selected child is excluded from workspace/global candidate counts',
+    selectedAlpha?.props.text === 'Archive finished children (1)' &&
+      selectedBeta?.props.text === 'Archive finished children (2)' &&
+      selectedGlobal?.props.text === 'Archive all finished children (3)',
+    json({ alpha: selectedAlpha?.props?.text, beta: selectedBeta?.props?.text, global: selectedGlobal?.props?.text })
+  );
+  press(selectedGlobal);
+  expect(
+    'R2.3 selected child is absent from the global batch target list (confirmation/RPC input)',
+    json(double.calls.archiveChildren.at(-1)?.sids) ===
+      json(['ses_child_grand', 'ses_beta_child', 'ses_beta_cross']) &&
+      !double.calls.archiveChildren.at(-1)?.sids.includes('ses_child_idle'),
+    json(double.calls.archiveChildren.at(-1))
+  );
+  const selectedSidebarBefore = sidebarOf(selectedRender.eachCalls);
+  env.store.set({ data: clone(orphanFixture()), at: NOW + 2000 });
+  const selectedPoll = renderEnv(env, props);
+  const selectedSidebarAfter = sidebarOf(selectedPoll.eachCalls);
+  expect(
+    'R2.4 identical snapshot poll while a child is selected keeps every row key/version stable',
+    json(selectedSidebarBefore.keys) === json(selectedSidebarAfter.keys) &&
+      json(selectedSidebarBefore.versions) === json(selectedSidebarAfter.versions),
+    `${selectedSidebarAfter.keys.length} keys`
+  );
+  env.state.back();
+  const clearedRender = renderEnv(env, props);
+  const clearedAlpha = findByKey(clearedRender.root, 'workspace-archive-children:/data/project/alpha');
+  const clearedGlobal = findByKey(clearedRender.root, 'archive-all-children');
+  double.calls.archiveChildren.length = 0;
+  press(clearedGlobal);
+  expect(
+    'R2.1 clearing selection restores the idle child as a workspace/global candidate',
+    clearedAlpha?.props.text === 'Archive finished children (2)' &&
+      clearedGlobal?.props.text === 'Archive all finished children (4)' &&
+      json(double.calls.archiveChildren.at(-1)?.sids) ===
+        json(['ses_child_grand', 'ses_child_idle', 'ses_beta_child', 'ses_beta_cross']),
+    json({ alpha: clearedAlpha?.props?.text, global: clearedGlobal?.props?.text, calls: double.calls.archiveChildren.at(-1) })
+  );
+
+  // Pure candidate rules (queue exclusion + cycle safe descendants).
+  expect(
+    'R2.1 candidate predicate excludes handoffs/locks/queue/busy/archived/current/protected or parent-less sessions',
+    panelModule.isFinishedChildCandidate(
+      { sid: 'x', parent: 'root', busy: false, archived: false, handoffs: [], locks: [], queue: [{ queueId: 'q' }] },
+      ''
+    ) === false &&
+      panelModule.isFinishedChildCandidate(
+        { sid: 'x', parent: 'root', busy: false, archived: false, handoffs: [], locks: [], queue: [] },
+        ''
+      ) === true &&
+      panelModule.isFinishedChildCandidate(
+        { sid: 'x', busy: false, archived: false, handoffs: [], locks: [], queue: [] },
+        ''
+      ) === false &&
+      panelModule.isFinishedChildCandidate(
+        { sid: 'x', parent: 'root', busy: false, archived: false, handoffs: [], locks: [], queue: [] },
+        'x'
+      ) === false &&
+      panelModule.isFinishedChildCandidate(
+        { sid: 'x', parent: 'root', busy: false, archived: false, protected: true, handoffs: [], locks: [], queue: [] },
+        ''
+      ) === false &&
+      panelModule.isFinishedChildCandidate(
+        { sid: 'x', parent: 'root', busy: false, archived: false, handoffs: [], locks: [], queue: [] },
+        '',
+        'x'
+      ) === false,
+    'predicate'
+  );
+  const cyclic = [
+    {
+      workspace: '/w',
+      sessions: [
+        { sid: 'ses_root', title: 'root', agent: 'build', busy: false, workspace: '/w', parent: 'ses_a', archived: false, handoffs: [], locks: [], queue: [] },
+        { sid: 'ses_a', title: 'a', agent: 'build', busy: false, workspace: '/w', parent: 'ses_root', archived: false, handoffs: [], locks: [], queue: [] }
+      ],
+      archived: []
+    }
+  ];
+  expect(
+    'R2.2 descendant collection is cycle-safe and never includes the root',
+    json(panelModule.descendantFinishedChildSessions(cyclic, '', 'ses_root').map(session => session.sid)) ===
+      json(['ses_a'])
+  );
+
+  // Protected badge on session rows (and no archive-child candidate).
+  const protectedBadgeSnap = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    sessions: [
+      { sid: 'ses_prot', title: 'Protected root', agent: 'build', busy: false, workspace: '/data/project/alpha', protected: true },
+      { sid: 'ses_prot_child', title: 'Protected child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_prot', protected: true }
+    ],
+    locks: [],
+    handoffs: [],
+    queue: []
+  };
+  const badgeEnv = makePanelEnv({ snapshot: protectedBadgeSnap, slots });
+  const badgeRender = renderEnv(badgeEnv, WIDE);
+  const protRow = findByKey(badgeRender.root, 'session-row:ses_prot');
+  const protBadge = findNode(protRow, node => node.props?.key === 'badge:protected');
+  expect(
+    'R1.5 session row shows a [protected] badge (help panel.badgeProtected)',
+    protBadge?.props?.text === '[protected]' &&
+      protBadge?.props?.variant === 'danger' &&
+      protBadge?.props?.help === 'protected session (archive refused)' &&
+      !findByKey(badgeRender.root, 'archive-all-children'),
+    json({ badge: protBadge?.props })
+  );
+  const badgeSidebarBefore = sidebarOf(badgeRender.eachCalls);
+  const flipped = clone(protectedBadgeSnap);
+  flipped.sessions[0].protected = false;
+  badgeEnv.store.set({ data: flipped, at: NOW + 2000 });
+  const badgeFlipped = renderEnv(badgeEnv, WIDE);
+  const badgeSidebarAfter = sidebarOf(badgeFlipped.eachCalls);
+  const changedBadgeRows = badgeSidebarBefore.keys.filter((key, index) => {
+    const at = badgeSidebarAfter.keys.indexOf(key);
+    return at >= 0 && badgeSidebarAfter.versions[at] !== badgeSidebarBefore.versions[index];
+  });
+  expect(
+    'R1.5 changing session.protected rebuilds only that session row',
+    json(changedBadgeRows) === json(['session:ses_prot']),
+    json({ changedBadgeRows, before: badgeSidebarBefore.keys })
+  );
+
+  // No candidates -> no buttons.
+  const baseEnv = makePanelEnv();
+  const baseRender = renderEnv(baseEnv, WIDE);
+  expect(
+    'R2.2 no eligible candidates renders no workspace/global archive-child buttons',
+    !findByKey(baseRender.root, 'archive-all-children') &&
+      !findByKey(baseRender.root, 'workspace-archive-children:/data/project/alpha'),
+    'no buttons'
+  );
+
+  // actions:false hides all bulk buttons.
+  const offSnap = orphanFixture();
+  offSnap.actions = false;
+  const offEnv = makePanelEnv({ snapshot: offSnap, slots });
+  const offRender = renderEnv(offEnv, props);
+  expect(
+    'R2.2 actions:false hides workspace/global archive-child buttons',
+    !findByKey(offRender.root, 'archive-all-children') &&
+      !findByKey(offRender.root, 'workspace-archive-children:/data/project/alpha') &&
+      !findByKey(offRender.root, 'workspace-archive-children:/data/project/beta'),
+    'actions off'
+  );
+
+  // Narrow: list shows buttons; detail hides sidebar buttons.
+  env.state.back();
+  const narrowNoSel = renderEnv(env, { ...props, placement: 'side', width: 600, sessionId: 'ses_current_child' });
+  env.state.select('ses_root');
+  const narrowDetail = renderEnv(env, { ...props, placement: 'side', width: 600, sessionId: 'ses_current_child' });
+  expect(
+    'R2.2 narrow layout shows sidebar entry when list is visible and hides it in detail view',
+    findByKey(narrowNoSel.root, 'archive-all-children') !== undefined &&
+      findByKey(narrowDetail.root, 'archive-all-children') === undefined &&
+      findByKey(narrowDetail.root, 'workspace-archive-children:/data/project/alpha') === undefined,
+    'narrow'
+  );
+
+  // Stable rows: identical poll stable; arming one orphan changes only its row.
+  const stableEnv = makePanelEnv({ snapshot: orphanFixture(), slots: double.slots });
+  const before = renderEnv(stableEnv, WIDE);
+  const beforeSidebar = sidebarOf(before.eachCalls);
+  stableEnv.store.set({ data: clone(orphanFixture()), at: NOW + 2000 });
+  const same = renderEnv(stableEnv, WIDE);
+  const sameSidebar = sidebarOf(same.eachCalls);
+  expect(
+    'R2.4 identical snapshot poll keeps every sidebar key/version stable (fresh objects)',
+    json(beforeSidebar.keys) === json(sameSidebar.keys) &&
+      json(beforeSidebar.versions) === json(sameSidebar.versions),
+    `${sameSidebar.keys.length} keys`
+  );
+  double.state.armed = { id: 'archiveHandoff', sid: 'b_open', kind: 'handoff' };
+  const armed = renderEnv(stableEnv, WIDE);
+  const armedSidebar = sidebarOf(armed.eachCalls);
+  const changedRows = beforeSidebar.keys.filter((key, index) => {
+    const at = armedSidebar.keys.indexOf(key);
+    return at >= 0 && armedSidebar.versions[at] !== beforeSidebar.versions[index];
+  });
+  expect(
+    'R2.4 arming one orphan hand-off rebuilds only that orphan row (no unrelated rows)',
+    json(changedRows) === json(['orphan-handoff:b_open']),
+    json(changedRows)
+  );
+}
 
 console.log('\n4. row interactions (jump / copy / narrow / selection persistence / gone)');
 {

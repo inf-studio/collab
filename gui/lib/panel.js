@@ -190,6 +190,179 @@ function buildSessionTree(sessions) {
   return treeRoots;
 }
 
+/* ------------------------------------------------- finished children (bulk) */
+
+/** Action ids shared with `actions.js` (arm lookup only). */
+const BULK_ACTION = 'archiveChildren';
+const ARCHIVE_HANDOFF_ID = 'archiveHandoff';
+const RESTORE_HANDOFF_ID = 'restoreHandoff';
+
+/**
+ * R2.1: a finished child session is eligible for one-click archive when it has
+ * a parent, is active, not busy, not the routed/current or locally selected
+ * session, is not protected, and has no open hand-off / lease / owner-queue
+ * item. The snapshot `protected` marker is a read-only prefilter; the server
+ * still refuses protected targets as the final guard.
+ * @param {any} session
+ * @param {string} current
+ * @param {string} [selected]
+ * @returns {boolean}
+ */
+function isFinishedChildCandidate(session, current, selected) {
+  if (!session || !session.sid) return false;
+  if (!session.parent) return false;
+  if (session.archived) return false;
+  if (session.busy) return false;
+  if (session.protected) return false;
+  const sid = String(session.sid);
+  if (current && sid === String(current)) return false;
+  if (selected && sid === String(selected)) return false;
+  if ((session.handoffs || []).length > 0) return false;
+  if ((session.locks || []).length > 0) return false;
+  if ((session.queue || []).length > 0) return false;
+  return true;
+}
+
+/**
+ * All eligible finished children of one workspace (active sessions only),
+ * stable sid order.
+ * @param {any} group
+ * @param {string} current
+ * @param {string} [selected]
+ * @returns {any[]}
+ */
+function workspaceFinishedChildSessions(group, current, selected) {
+  /** @type {any[]} */
+  const sessions = Array.isArray(group && group.sessions) ? group.sessions : [];
+  return sessions
+    .filter(
+      /** @param {any} session */
+      session => isFinishedChildCandidate(session, current, selected)
+    )
+    .sort(
+      /** @param {any} left @param {any} right */
+      (left, right) => String(left.sid).localeCompare(String(right.sid))
+    );
+}
+
+/**
+ * All eligible finished children across every workspace (board order = sorted
+ * workspace, then sid).
+ * @param {any[]} board
+ * @param {string} current
+ * @param {string} [selected]
+ * @returns {any[]}
+ */
+function allFinishedChildSessions(board, current, selected) {
+  /** @type {any[]} */
+  const out = [];
+  for (const group of Array.isArray(board) ? board : []) {
+    for (const session of workspaceFinishedChildSessions(group, current, selected)) out.push(session);
+  }
+  return out;
+}
+
+/**
+ * R2.2 parent detail scope: every multi-level descendant of `rootSid` along
+ * same-workspace active `parent` links (cycle-safe, root itself excluded),
+ * filtered by R2.1, stable sid order.
+ * @param {any[]} board
+ * @param {string} current
+ * @param {string} rootSid
+ * @param {string} [selected]
+ * @returns {any[]}
+ */
+function descendantFinishedChildSessions(board, current, rootSid, selected) {
+  const root = String(rootSid ?? '');
+  if (!root) return [];
+  /** @type {any | undefined} */
+  let group;
+  for (const candidate of Array.isArray(board) ? board : []) {
+    const inActive = (candidate.sessions || []).some(
+      /** @param {any} session */
+      session => String(session.sid) === root
+    );
+    const inArchived = (candidate.archived || []).some(
+      /** @param {any} session */
+      session => String(session.sid) === root
+    );
+    if (inActive || inArchived) {
+      group = candidate;
+      break;
+    }
+  }
+  if (!group) return [];
+  const active = Array.isArray(group.sessions) ? group.sessions : [];
+  /** @type {Map<string, any[]>} */
+  const childrenOf = new Map();
+  for (const session of active) {
+    const sid = String(session && session.sid ? session.sid : '');
+    const parent = session && session.parent ? String(session.parent) : '';
+    if (!sid || !parent || parent === sid) continue;
+    const siblings = childrenOf.get(parent);
+    if (siblings) siblings.push(session);
+    else childrenOf.set(parent, [session]);
+  }
+  /** @type {Set<string>} */
+  const visited = new Set([root]);
+  /** @type {string[]} */
+  const queue = [root];
+  /** @type {any[]} */
+  const out = [];
+  while (queue.length > 0) {
+    const cursor = queue.shift();
+    if (cursor === undefined) break;
+    for (const child of childrenOf.get(cursor) || []) {
+      const sid = String(child.sid);
+      if (visited.has(sid)) continue;
+      visited.add(sid);
+      queue.push(sid);
+      if (isFinishedChildCandidate(child, current, selected)) out.push(child);
+    }
+  }
+  return out.sort((left, right) => String(left.sid).localeCompare(String(right.sid)));
+}
+
+/**
+ * Read the action row's public state when a host wired it through `slots`.
+ * @param {any} deps
+ */
+function actionUiOf(deps) {
+  /** @type {any} */
+  let raw = null;
+  try {
+    if (deps && deps.slots && typeof deps.slots.actionUi === 'function') {
+      raw = deps.slots.actionUi();
+    }
+  } catch {
+    raw = null;
+  }
+  return {
+    busy: raw && raw.busy ? String(raw.busy) : null,
+    armed: raw && raw.armed ? raw.armed : null,
+    enabled: !raw || raw.enabled !== false
+  };
+}
+
+/**
+ * Per-scope sidebar action fingerprint (arm in one scope never rebuilds another).
+ * @param {any} deps
+ * @param {string} scopeKey
+ * @param {any} ui
+ */
+function sidebarActionVersion(deps, scopeKey, ui) {
+  let slotVersion = '';
+  try {
+    if (deps && deps.slots && typeof deps.slots.sidebarVersion === 'function') {
+      slotVersion = String(deps.slots.sidebarVersion(scopeKey));
+    }
+  } catch {
+    slotVersion = '';
+  }
+  const armed = ui.armed && ui.armed.sid === scopeKey ? [ui.armed.id, ui.armed.sid, ui.armed.kind] : null;
+  return [slotVersion, ui.busy, ui.enabled, armed];
+}
+
 /* --------------------------------------------------------------- panel state */
 
 /**
@@ -436,7 +609,10 @@ function handoffVersionParts(handoff) {
     handoff.priority ?? '',
     Boolean(handoff.archived),
     handoff.freeze ? [handoff.freeze.scope, handoff.freeze.until, handoff.freeze.reason] : null,
-    handoff.title ?? ''
+    handoff.title ?? '',
+    handoff.from ?? '',
+    handoff.claimBy ?? '',
+    handoff.workspace ?? ''
   ];
 }
 
@@ -484,6 +660,16 @@ function sessionBadges(session, t) {
   }
   if (session.archived) {
     out.push(ui.badge({ key: 'badge:archived', text: '[archived]', variant: 'subtle' }));
+  }
+  if (session.protected) {
+    out.push(
+      ui.badge({
+        key: 'badge:protected',
+        text: '[protected]',
+        variant: 'danger',
+        help: t('panel.badgeProtected')
+      })
+    );
   }
   if (session.frozen) {
     out.push(
@@ -620,6 +806,129 @@ function handoffRow(handoff, t, keyPrefix, keySuffix) {
     })
   );
   return ui.row({ key: keyPrefix + keySuffix, gap: 6, align: 'center', wrap: true, help: handoff.bid }, children);
+}
+
+/**
+ * Interactive unclaimed hand-off row: click toggles the expanded detail
+ * (bid/state/flags/age/title summary + from/claimBy/workspace, copy bid, and
+ * the record-level archive/restore action when actions are enabled).
+ * @param {any} handoff
+ * @param {{
+ *   t: any,
+ *   ctx: any,
+ *   deps: any,
+ *   expanded: boolean,
+ *   archived: boolean,
+ *   actionsOn: boolean,
+ *   busy: string | null,
+ *   armed: any,
+ *   onToggle: () => void
+ * }} opts
+ */
+function orphanHandoffRow(handoff, opts) {
+  const { t, ctx, deps, expanded, archived, actionsOn, busy, armed, onToggle } = opts;
+  const bid = String(handoff.bid ?? '');
+  const summaryChildren = [
+    ui.text(expanded ? '▾' : '▸', { key: 'handoff-expand', size: 11, color: 'text-weak', noWrap: true }),
+    ui.text(bid, { key: 'handoff-bid', mono: true, size: 11, noWrap: true }),
+    ui.badge({ key: 'handoff-state', text: String(handoff.state ?? ''), variant: 'neutral' })
+  ];
+  if (handoff.priority === 'urgent') {
+    summaryChildren.push(ui.badge({ key: 'handoff-urgent', text: 'urgent', variant: 'warning' }));
+  }
+  if (handoff.archived) {
+    summaryChildren.push(ui.badge({ key: 'handoff-archived', text: '[archived]', variant: 'subtle' }));
+  }
+  if (handoff.freeze) {
+    summaryChildren.push(
+      ui.badge({ key: 'handoff-frozen', text: 'frozen', variant: 'danger', help: fmt.freezeTitle(handoff.freeze) })
+    );
+  }
+  summaryChildren.push(
+    ui.text(fmt.fmtTtl(handoff.ageMs), { key: 'handoff-age', size: 11, color: 'text-weak', noWrap: true })
+  );
+  summaryChildren.push(
+    ui.text(String(handoff.title ?? ''), {
+      key: 'handoff-title',
+      size: 11,
+      color: 'text-weak',
+      truncate: true,
+      noWrap: true
+    })
+  );
+  const summary = ui.row(
+    { key: 'handoff-summary', gap: 6, align: 'center', wrap: true },
+    summaryChildren
+  );
+  /** @type {any[]} */
+  const body = [summary];
+  if (expanded) {
+    /**
+     * @param {string} labelKey
+     * @param {any} value
+     */
+    const field = (labelKey, value) =>
+      ui.text(`${t(labelKey)}: ${value ? String(value) : '-'}`, {
+        key: `handoff-field:${labelKey}`,
+        size: 11,
+        color: 'text-weak',
+        noWrap: true,
+        truncate: true
+      });
+    body.push(
+      ui.row({ key: 'handoff-fields', gap: 8, align: 'center', wrap: true }, [
+        field('panel.handoffFrom', handoff.from),
+        field('panel.handoffClaimBy', handoff.claimBy),
+        field('panel.handoffWorkspace', handoff.workspace)
+      ])
+    );
+    /** @type {any[]} */
+    const buttons = [
+      ui.button({
+        key: `orphan-handoff-copy:${bid}`,
+        text: t('row.copyBid'),
+        variant: 'neutral',
+        size: 'small',
+        help: `${bid} · ${t('row.copyBidHint')}`,
+        onPress: () => interact.copyBid(ctx, t, bid)
+      })
+    ];
+    if (actionsOn) {
+      const restore = archived === true;
+      const id = restore ? RESTORE_HANDOFF_ID : ARCHIVE_HANDOFF_ID;
+      const isArmed = Boolean(armed && armed.id === id && armed.sid === bid);
+      const baseText = t(restore ? 'action.restoreHandoff' : 'action.archiveHandoff');
+      buttons.push(
+        ui.button({
+          key: restore ? `orphan-handoff-restore:${bid}` : `orphan-handoff-archive:${bid}`,
+          text: isArmed ? `${t('action.armed')} ${baseText}` : baseText,
+          variant: restore ? 'neutral' : 'danger',
+          size: 'small',
+          disabled: busy !== null,
+          help: `${baseText} · ${bid}`,
+          onPress: () => {
+            const fn = deps && deps.slots ? deps.slots.handoffArchive : undefined;
+            if (typeof fn === 'function') fn(bid, restore);
+          }
+        })
+      );
+    }
+    body.push(ui.row({ key: 'handoff-actions', gap: 6, align: 'center', wrap: true }, buttons));
+  }
+  return ui.box(
+    {
+      key: archived ? `orphan-archived-handoff-row:${bid}` : `orphan-handoff-row:${bid}`,
+      role: 'button',
+      cursor: 'pointer',
+      radius: 4,
+      px: 4,
+      py: 2,
+      hover: 'surface-hover',
+      help: `${bid} · ${t('panel.handoffToggle')}`,
+      onPress: onToggle
+    },
+    [ui.col({ key: 'handoff-body', gap: 2, minW: 0 }, body)]
+  );
 }
 
 /**
@@ -821,10 +1130,18 @@ function sessionRowNode(session, opts) {
 
 /**
  * @param {any} group
- * @param {{ selectedWorkspace: string | null, t: any, onSelectWorkspace: (workspace: string) => void }} opts
+ * @param {{
+ *   selectedWorkspace: string | null,
+ *   t: any,
+ *   onSelectWorkspace: (workspace: string) => void,
+ *   deps?: any,
+ *   childTargets?: any[],
+ *   actionsOn?: boolean,
+ *   ui?: any
+ * }} opts
  */
 function workspaceRowNode(group, opts) {
-  const { selectedWorkspace, t, onSelectWorkspace } = opts;
+  const { selectedWorkspace, t, onSelectWorkspace, deps, childTargets, actionsOn, ui: actionUi } = opts;
   const label = fmt.workspaceLabel(group.workspace) || t('panel.global');
   const countsText = t('panel.workspaceCounts', {
     sessions: group.counts.sessions,
@@ -853,12 +1170,34 @@ function workspaceRowNode(group, opts) {
       })
     ]
   );
+  /** @type {any[]} */
+  const rowChildren = [
+    name,
+    ui.text(countsText, { key: 'workspace-counts', size: 11, color: 'text-weak', noWrap: true })
+  ];
+  const targets = Array.isArray(childTargets) ? childTargets : [];
+  if (actionsOn && targets.length > 0) {
+    const scopeKey = `workspace:${group.workspace}`;
+    const armed = Boolean(actionUi && actionUi.armed && actionUi.armed.id === BULK_ACTION && actionUi.armed.sid === scopeKey);
+    const baseText = t('action.archiveChildrenCount', { count: targets.length });
+    rowChildren.push(
+      ui.button({
+        key: `workspace-archive-children:${group.workspace}`,
+        text: armed ? `${t('action.armed')} ${baseText}` : baseText,
+        variant: 'neutral',
+        size: 'small',
+        disabled: Boolean(actionUi && actionUi.busy !== null),
+        help: t('action.archiveChildrenHelp'),
+        onPress: () => {
+          const fn = deps && deps.slots ? deps.slots.archiveChildren : undefined;
+          if (typeof fn === 'function') fn(targets, { scopeKey, scopeLabel: label });
+        }
+      })
+    );
+  }
   return ui.row(
-    { key: `workspace-row:${group.workspace}`, gap: 8, align: 'center', mt: 6 },
-    [
-      name,
-      ui.text(countsText, { key: 'workspace-counts', size: 11, color: 'text-weak', noWrap: true })
-    ]
+    { key: `workspace-row:${group.workspace}`, gap: 8, align: 'center', wrap: true, mt: 6 },
+    rowChildren
   );
 }
 
@@ -904,6 +1243,7 @@ function sessionRowDescriptor(session, opts) {
       session.agent,
       Boolean(session.busy),
       Boolean(session.archived),
+      Boolean(session.protected),
       session.frozen
         ? [session.frozen.scope, session.frozen.until, session.frozen.reason]
         : null,
@@ -938,13 +1278,56 @@ function sessionRowDescriptor(session, opts) {
  * @param {any} orphans
  * @param {any} state
  * @param {string} current
+ * @param {boolean} [actionsFlag]
  */
-function sidebarRows(deps, board, visibleGroups, orphans, state, current) {
+function sidebarRows(deps, board, visibleGroups, orphans, state, current, actionsFlag) {
   const { t, ctx, store } = deps;
   const locale = localeKey(ctx);
+  const actionUi = actionUiOf(deps);
+  const actionsOn = actionsFlag !== false && actionUi.enabled;
+  const slots = deps && deps.slots ? deps.slots : undefined;
+  const canBulkWrite = actionsOn && Boolean(slots) && typeof slots.archiveChildren === 'function';
+  const canHandoffWrite = actionsOn && Boolean(slots) && typeof slots.handoffArchive === 'function';
   /** @type {Array<{ key: string, version: string, build: () => any }>} */
   const rows = [];
+  const selected = state && state.selected ? String(state.selected) : '';
+  const globalTargets = allFinishedChildSessions(board, current, selected);
+  if (canBulkWrite && globalTargets.length > 0) {
+    const scopeKey = 'all';
+    const actionVersion = sidebarActionVersion(deps, scopeKey, actionUi);
+    const targetSids = globalTargets.map(session => String(session.sid));
+    rows.push({
+      key: 'sidebar:archive-all-children',
+      version: fmt.versionOf(['archive-all-children', targetSids, actionVersion, locale]),
+      build: () => {
+        const armed = Boolean(actionUi.armed && actionUi.armed.id === BULK_ACTION && actionUi.armed.sid === scopeKey);
+        const baseText = t('action.archiveAllChildrenCount', { count: globalTargets.length });
+        return ui.row({ key: 'archive-all-row', gap: 6, align: 'center', minW: 0 }, [
+          ui.button({
+            key: 'archive-all-children',
+            text: armed ? `${t('action.armed')} ${baseText}` : baseText,
+            variant: 'neutral',
+            size: 'small',
+            disabled: actionUi.busy !== null,
+            help: t('action.archiveChildrenHelp'),
+            onPress: () => {
+              const fn = deps && deps.slots ? deps.slots.archiveChildren : undefined;
+              if (typeof fn === 'function') {
+                fn(globalTargets, { scopeKey, scopeLabel: t('panel.global') });
+              }
+            }
+          })
+        ]);
+      }
+    });
+  }
   for (const group of visibleGroups) {
+    const childTargets = workspaceFinishedChildSessions(group, current, selected);
+    const childSids = childTargets.map(session => String(session.sid));
+    const workspaceActionVersion =
+      canBulkWrite && childTargets.length > 0
+        ? sidebarActionVersion(deps, `workspace:${group.workspace}`, actionUi)
+        : null;
     rows.push({
       key: `workspace:${group.workspace}`,
       version: fmt.versionOf([
@@ -953,12 +1336,18 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current) {
         fmt.workspaceLabel(group.workspace) || '',
         group.counts,
         state.selectedWorkspace === group.workspace,
+        childSids,
+        workspaceActionVersion,
         locale
       ]),
       build: () =>
         workspaceRowNode(group, {
           selectedWorkspace: state.selectedWorkspace,
           t,
+          deps,
+          childTargets,
+          actionsOn: canBulkWrite,
+          ui: actionUi,
           onSelectWorkspace: workspace => state.selectWorkspace(workspace)
         })
     });
@@ -1041,24 +1430,119 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current) {
       });
     }
   }
-  if (orphans.handoffs.length > 0) {
+  const openHandoffs = orphans.handoffs.filter(
+    /** @param {any} handoff */
+    handoff => !handoff.archived
+  );
+  const archivedHandoffs = orphans.handoffs.filter(
+    /** @param {any} handoff */
+    handoff => Boolean(handoff.archived)
+  );
+  if (openHandoffs.length > 0) {
     rows.push({
       key: 'orphan:handoffs-head',
-      version: fmt.versionOf(['orphan-handoffs-head', orphans.handoffs.length, locale]),
+      version: fmt.versionOf(['orphan-handoffs-head', openHandoffs.length, locale]),
       build: () =>
-        ui.text(t('panel.orphanHandoffs', { count: orphans.handoffs.length }), {
+        ui.text(t('panel.orphanHandoffs', { count: openHandoffs.length }), {
           key: 'orphan-handoffs-head',
           size: 11,
           weight: 'semibold',
           color: 'text-weak'
         })
     });
-    for (const handoff of orphans.handoffs) {
+    for (const handoff of openHandoffs) {
+      const bid = String(handoff.bid ?? '');
+      const expandKey = `orphan-handoff:${bid}`;
+      const expanded = state.isExpanded(expandKey);
       rows.push({
-        key: `orphan-handoff:${handoff.bid}`,
-        version: fmt.versionOf([...handoffVersionParts(handoff), locale]),
-        build: () => handoffRow(handoff, t, 'orphan-handoff-row:', handoff.bid)
+        key: `orphan-handoff:${bid}`,
+        version: fmt.versionOf([
+          ...handoffVersionParts(handoff),
+          'orphan',
+          expanded,
+          canHandoffWrite,
+          sidebarActionVersion(deps, bid, actionUi),
+          locale
+        ]),
+        build: () =>
+          orphanHandoffRow(handoff, {
+            t,
+            ctx,
+            deps,
+            expanded,
+            archived: false,
+            actionsOn: canHandoffWrite,
+            busy: actionUi.busy,
+            armed: actionUi.armed,
+            onToggle: () => state.toggleExpanded(expandKey)
+          })
       });
+    }
+  }
+  if (archivedHandoffs.length > 0) {
+    const foldKey = 'orphan-archived-handoffs';
+    const expanded = state.isExpanded(foldKey);
+    rows.push({
+      key: 'orphan:archived-handoffs-toggle',
+      version: fmt.versionOf([
+        'orphan-archived-handoffs-toggle',
+        archivedHandoffs.length,
+        expanded,
+        locale
+      ]),
+      build: () =>
+        ui.box(
+          {
+            key: 'orphan:archived-handoffs-toggle',
+            role: 'button',
+            cursor: 'pointer',
+            radius: 4,
+            px: 4,
+            py: 2,
+            hover: 'surface-hover',
+            onPress: () => state.toggleExpanded(foldKey)
+          },
+          [
+            ui.text(`${expanded ? '▾' : '▸'} ${t('panel.orphanArchivedHandoffs', { count: archivedHandoffs.length })}`, {
+              key: 'orphan-archived-handoffs-text',
+              size: 11,
+              weight: 'semibold',
+              color: 'text-weak',
+              noWrap: true,
+              truncate: true
+            })
+          ]
+        )
+    });
+    if (expanded) {
+      for (const handoff of archivedHandoffs) {
+        const bid = String(handoff.bid ?? '');
+        const expandKey = `orphan-handoff:${bid}`;
+        const rowExpanded = state.isExpanded(expandKey);
+        rows.push({
+          key: `orphan-archived-handoff:${bid}`,
+          version: fmt.versionOf([
+            ...handoffVersionParts(handoff),
+            'orphan-archived',
+            rowExpanded,
+            canHandoffWrite,
+            sidebarActionVersion(deps, bid, actionUi),
+            locale
+          ]),
+          build: () =>
+            orphanHandoffRow(handoff, {
+              t,
+              ctx,
+              deps,
+              expanded: rowExpanded,
+              archived: true,
+              actionsOn: canHandoffWrite,
+              busy: actionUi.busy,
+              armed: actionUi.armed,
+              onToggle: () => state.toggleExpanded(expandKey)
+            })
+        });
+      }
     }
   }
   if (orphans.queue.length > 0) {
@@ -1087,11 +1571,19 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current) {
 /**
  * @param {any} view
  * @param {any} deps
- * @param {{ board: any[], visibleGroups: any[], orphans: any, current: string, narrow: boolean }} info
+ * @param {{ board: any[], visibleGroups: any[], orphans: any, current: string, narrow: boolean, actionsFlag?: boolean }} info
  */
 function sidebarNode(view, deps, info) {
   const state = deps.state;
-  const rows = sidebarRows(deps, info.board, info.visibleGroups, info.orphans, state, info.current);
+  const rows = sidebarRows(
+    deps,
+    info.board,
+    info.visibleGroups,
+    info.orphans,
+    state,
+    info.current,
+    info.actionsFlag
+  );
   const list = ui.each(
     rows,
     row => row.key,
@@ -1291,8 +1783,9 @@ function detailItemsNode(session, current, deps) {
  * @param {any | undefined} session
  * @param {string} current
  * @param {boolean} narrow
+ * @param {any[]} [childTargets]
  */
-function detailNode(view, props, deps, session, current, narrow) {
+function detailNode(view, props, deps, session, current, narrow, childTargets) {
   const { t, state } = deps;
   const children = [];
   if (narrow) {
@@ -1337,7 +1830,13 @@ function detailNode(view, props, deps, session, current, narrow) {
     if (graphNode) children.push(graphNode);
   }
   if (deps.slots && typeof deps.slots.actions === 'function') {
-    const actionNode = deps.slots.actions({ view, props, session, deps });
+    const actionNode = deps.slots.actions({
+      view,
+      props,
+      session,
+      deps,
+      childTargets: Array.isArray(childTargets) ? childTargets : []
+    });
     if (actionNode) children.push(actionNode);
   }
   children.push(detailItemsNode(session, current, deps));
@@ -1358,11 +1857,15 @@ function detailNode(view, props, deps, session, current, narrow) {
  * @param {string | null} selectedWorkspace
  * @param {any} ctx
  * @param {string} [slotVersion]
+ * @param {any[]} [childTargets]
  */
-function detailVersion(session, current, narrow, selectedWorkspace, ctx, slotVersion) {
+function detailVersion(session, current, narrow, selectedWorkspace, ctx, slotVersion, childTargets) {
   /** @type {string | undefined} */
   const slot = slotVersion;
   const locale = localeKey(ctx);
+  const childSids = Array.isArray(childTargets)
+    ? childTargets.map(child => String(child && child.sid ? child.sid : child)).filter(Boolean)
+    : [];
   if (!session) {
     return fmt.versionOf(['detail-pick', narrow, selectedWorkspace, locale, slot ?? '']);
   }
@@ -1373,6 +1876,7 @@ function detailVersion(session, current, narrow, selectedWorkspace, ctx, slotVer
     session.agent,
     Boolean(session.busy),
     Boolean(session.archived),
+    Boolean(session.protected),
     session.frozen
       ? [session.frozen.scope, session.frozen.until, session.frozen.reason]
       : null,
@@ -1385,7 +1889,8 @@ function detailVersion(session, current, narrow, selectedWorkspace, ctx, slotVer
     current,
     narrow,
     locale,
-    slot ?? ''
+    slot ?? '',
+    childSids
   ]);
 }
 
@@ -1639,14 +2144,18 @@ function renderPanel(view, props, deps) {
             visibleGroups,
             orphans,
             current,
-            narrow
+            narrow,
+            actionsFlag: data.actions !== false
           })
         );
       }
       if (showDetail) {
+        const childTargets = selectedSession
+          ? descendantFinishedChildSessions(board, current, selectedSession.sid, state.selected)
+          : [];
         const slotVersion =
           deps.slots && typeof deps.slots.version === 'function'
-            ? String(deps.slots.version(selectedSession, props))
+            ? String(deps.slots.version(selectedSession, props, childTargets))
             : undefined;
         const version = detailVersion(
           selectedSession,
@@ -1654,10 +2163,11 @@ function renderPanel(view, props, deps) {
           narrow,
           state.selectedWorkspace,
           ctx,
-          slotVersion
+          slotVersion,
+          childTargets
         );
         const detail = view.Memo('detail', version, () =>
-          detailNode(view, props, deps, selectedSession, current, narrow)
+          detailNode(view, props, deps, selectedSession, current, narrow, childTargets)
         );
         splitChildren.push(
           ui.col(
@@ -1693,10 +2203,14 @@ module.exports = {
   CONTRACT_LABEL_KEYS,
   NARROW_MAX_WIDTH,
   TREE_INDENT,
+  allFinishedChildSessions,
   buildSessionTree,
   createPanelState,
+  descendantFinishedChildSessions,
   isClickableDecision,
+  isFinishedChildCandidate,
   isNarrow,
   localeKey,
-  renderPanel
+  renderPanel,
+  workspaceFinishedChildSessions
 };
