@@ -1423,7 +1423,7 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 `gui/lib/core.js` 未手改，md5 仍为 `864a3af94f06780d1da3fd9f52904873`（parity 通过）；en/zh 各 109 key 且集合相等。
 `CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.1-rc.1 / 0.11.0-rc.* / 0.11.0 记录不改。
 
-#### 11.11.13 未发布：侧栏归档动作 / 受保护预过滤 / 中文入口改名与 `+` 菜单常驻（`12-20-sidebar-archive-actions`）
+#### 11.11.13 0.11.2-rc.1：侧栏归档动作 / 受保护预过滤 / 中文入口改名与 `+` 菜单常驻（`12-20-sidebar-archive-actions`，预发布 dist-tag `next`）
 
 - **记录级交接归档/恢复**：`collab.state.archive` 增加可选输入 `handoff?: bool`（methods 顺序仍严格为
   `snapshot,escalate,freeze,unfreeze,archive`，白名单仍无 path/command/shell）；`handoff:true` 需合法 `bid`
@@ -1451,7 +1451,14 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 - **i18n/测试**：en/zh 各 136 key 且集合相等；`test/handoff-harness.mjs` 905 项（S109 记录级归档/恢复/幂等/拒绝）、
   `test/snapshot-shape.mjs` 75 项、`test/board-shape.mjs` 22 项、`test/gui-psycho-panel.mjs` 187 项、
   `test/gui-psycho-p4.mjs` 127 项（protected 单会话禁用/不发送、记录级与批量动作/回退/部分失败/刷新/稳定行/zh title、无 Dialog 行 version armed、选中 child 不进批量 RPC）。
-  不 bump 版本（保持 `0.11.1`）；`gui/lib/core.js` 由 `pnpm build` 重建，md5 `3e52e79d71f7dfbb83fab81fb863b3e9`（parity 通过）。
+  `gui/lib/core.js` 由 `pnpm build` 重建，md5 `3e52e79d71f7dfbb83fab81fb863b3e9`（parity 通过）。
+
+**发布（0.11.2-rc.1，dist-tag `next`）**：版本四处一致 bump（`package.json` / `gui/plugin.toml` / `gui/init.js` /
+`src/constants.ts` 的 `PLUGIN_VERSION`），`test/gui-psycho-panel.mjs` 版本字面量与探针正则同步为 `0.11.2-rc.1`。
+发布门禁：`pnpm test` 19 套全绿、`pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、
+`git diff --check` 全过；`gui/lib/core.js` md5 仍为 `3e52e79d71f7dfbb83fab81fb863b3e9`（parity 通过）；en/zh 各 136 key。
+`CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.1 / 0.11.0 记录不变。
+**发布节奏**：先发 `0.11.2-rc.1` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.2`（`latest`）；`0.11.1` 正式版不变。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

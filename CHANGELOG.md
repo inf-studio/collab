@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+## [0.11.2-rc.1] - 2026-12-20
+
+> **预发布（dist-tag `next`）**：侧栏未归属交接可展开/复制并做记录级归档/恢复；一键归档已完成子会话（三入口，
+> 受保护会话预过滤）；中文入口改名「协作」+ `+` 菜单常驻「协作」入口。真机验收通过后转正 `0.11.2`（`latest`）。
+
 ### Added
 
 - **侧栏归档动作（`12-20-sidebar-archive-actions`）**：未归属交接行可展开/复制 bid，并做**记录级归档/恢复**
@@ -17,7 +22,8 @@
   protected、会话行显示 `[protected]`、单会话归档按钮禁用 + 防御性不发 RPC；服务端硬拒绝保留。
 - **i18n/测试**：en/zh 各 136 key 且集合相等；`test/handoff-harness.mjs` 905、`test/snapshot-shape.mjs` 75、
   `test/board-shape.mjs` 22、`test/gui-psycho-panel.mjs` 187、`test/gui-psycho-p4.mjs` 127；`gui/lib/core.js`
-  由 `pnpm build` 重建（md5 `3e52e79d71f7dfbb83fab81fb863b3e9`，parity 通过）。不 bump 版本。
+  由 `pnpm build` 重建（md5 `3e52e79d71f7dfbb83fab81fb863b3e9`，parity 通过）；版本 bump `0.11.2-rc.1`
+  （`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 一致），发布到 dist-tag `next`。
 
 ### Changed
 

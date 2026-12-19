@@ -470,7 +470,7 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
   已于 0.11.0 随旧 GUI 一起删除。
 - 每条新断言做完后做一次**变异验证**（改坏实现，确认断言真的失败），否则视为无效覆盖。
 - 版本号四处（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION`）必须一致。
-- 侧栏会话树（0.11.1 起）：见 §2.15；侧栏归档动作 / 受保护预过滤 / `+` 菜单常驻见 §2.12（当前未发布增量）。
+- 侧栏会话树（0.11.1 起）：见 §2.15；侧栏归档动作 / 受保护预过滤 / `+` 菜单常驻见 §2.12（0.11.2-rc.1 起）。
   测试计数：`test/board-shape.mjs` 22、`test/snapshot-shape.mjs` 75、`test/gui-psycho-panel.mjs` 187、
   `test/gui-psycho-p4.mjs` 127、`test/handoff-harness.mjs` 905；`gui/lib/core.js` md5
   `3e52e79d71f7dfbb83fab81fb863b3e9`（`core.js` 由 `pnpm build` 确定性重建，不手改）。
