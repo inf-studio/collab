@@ -175,3 +175,11 @@
 - 发布：CI **50469749561 success**；dist-tags `latest: 0.11.1` / `next: 0.11.1`（已把 next 从 rc.1 同步到正式版）。
 - 安装：Linux `collab:active:v0.11.1`（features 全 true）；mac 2.6.4 CLI 安装 + 配置更新，cache 有
   `collab@0.11.1`（package/toml 均 0.11.1），重启 Desktop 生效。任务归档。
+
+## 2026-12-20 · 0.11.2-rc.1 预发布（侧栏归档 + 未归属交接 + 受保护预过滤 + 入口改名/常驻）
+
+- 需求：用户截图提出 ① 一键归档已完成子会话；② 未归属交接行可点击/可操作/可归档；后续追加 ③ 受保护会话预过滤；④ 中文入口改「协作」；⑤「+」菜单常驻「协作」入口。
+- 决策（question 逐条确认）：Q1 未归属交接可展开/复制 + 记录级归档（`archivedAt`，可恢复）；Q2 已完成=idle/非归档/非当前/无 handoff/locks/queue；Q3 三入口（父详情/工作区/全局）；Q4 批量预过滤 protected + 单会话禁用；Q5 中文「协作」；Q6 `+` 菜单常驻。
+- 实现提交 `a5cee2e`：`collab.state.archive` 可选 `handoff:bool` 记录级分支（只 `mergeArchive`，methods 顺序/白名单不变）；snapshot `protected` 祖先链派生（source 可选，无命中不写键）；GUI 侧栏 orphan 展开/复制/归档/恢复 + 已归档折叠段；三入口批量归档（确认/两击回退/部分失败汇总/成功仅 refresh 一次/排除 routed+selected+protected）；en/zh 各 136 key；core.js md5 `3e52e79d71f7dfbb83fab81fb863b3e9`。
+- 复核：首轮 FAIL（1 必改：无 Dialog armed 的 handoff scope key 前缀不一致导致行 version 不刷新；1 口径：候选未排除侧栏 selected）→ 修复并补真实 `init.js` 集成测试 + selected 排除（panel 187 / p4 127）→ 复审 PASS；门禁 19 套全绿、typecheck/gui tsc/check-skill/diff-check 通过。
+- 发布准备复核 PASS；提交 `e7199e8` / tag `v0.11.2-rc.1`，CI **50515764820 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.1`；Linux 安装并 reload `collab:active:v0.11.2-rc.1`（features 全 true）；mac 2.6.4 CLI 安装 + 配置更新（cache `collab@0.11.2-rc.1`，plugin.toml rc.1），待重启 Desktop 真机验收；通过后发 `0.11.2` 正式版并归档任务。

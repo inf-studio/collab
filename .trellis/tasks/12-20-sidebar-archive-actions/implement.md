@@ -67,3 +67,11 @@
 - 高风险文件：`src/core/actions.ts`（默认归档路径不可回归）、`src/rpc.ts`/`src/index.ts`（RPC 兼容）、`gui/lib/actions.js`（现有四动作确认/armed/busy）、`gui/lib/panel.js`（稳定行/orphan/树/按钮）。
 - 确认/批量行为必须捕获目标列表；失败不中断、汇总不吞错；protected 在候选阶段排除，服务端硬拒绝兜底。
 - 回滚按显式文件清单 `git restore -- <files>`（不整仓 reset/restore）；无数据迁移；不删除会话/广播记录。
+
+## 预发布记录（0.11.2-rc.1）
+
+- 用户决策（2026-12-20）：先发 `0.11.2-rc.1` 到 `next` 真机验收，通过后转 `0.11.2` 正式版。
+- 追加决策：Q4 批量归档预过滤受保护会话（snapshot 只读 `protected` 派生 + 候选排除 + 单会话禁用）；Q5 中文入口改「协作」；Q6 `+` 菜单常驻「协作」入口（移除 `opened` 隐藏判定）。
+- 实现提交 `a5cee2e`；独立复核 PASS（首轮 FAIL：handoff arm scope key 不一致 + 候选未排除侧栏 selected → 修复并补真集成测试后复审 PASS）。
+- 发布提交 `e7199e8` / tag `v0.11.2-rc.1`，CI **50515764820 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.1`。
+- Linux 安装并 reload（`collab:active:v0.11.2-rc.1`，features `{server,tui,gui}` 全 true）；mac 2.6.4 CLI `plugin add` + 配置更新（保留 `allowWrite:true`），cache 有 `collab@0.11.2-rc.1`（plugin.toml 版本 rc.1），待重启 Desktop 真机验收。
