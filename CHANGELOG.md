@@ -5,6 +5,33 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-19
+
+> **正式版（dist-tag `latest`）**：侧栏看板按 `parent` 组织会话树（默认折叠 + 当前/选中祖先链自动展开）；
+> `0.11.1-rc.1` 真机验收通过后转正。`0.11.0` 的功能与 Psychoscript 格式不变。
+
+### Added
+
+- **侧栏会话树（按 `parent` 嵌套）**：`src/core/board.ts` 的 `BoardSession` 透传可选 `parent?`（仅在快照带
+  `parent` 时写入，无 parent 不输出该键，旧 board JSON 形状不变；`collab.state` RPC 契约不变）。
+  `gui/lib/panel.js` 将每个工作区的 active 会话按 `parent` 建树：仅同组 active 的父会话建立边（父缺失 /
+  已归档 / 跨工作区 / 自指回退为根），根与同级子会话按 `busy desc → sid.localeCompare` 排序，DFS pre-order
+  确定性输出（自环/多节点环在真实根之后按同序补为根，不丢行不死循环；`descendants` 递归计数全部后代）。
+- **默认折叠 + 折叠指示**：父行显示 `▸ N`（折叠）/ `▾ N`（展开），toggle key `session-tree-toggle` 嵌在行内
+  （不侵入 title/sid 按钮），无子会话留等宽占位；每级缩进 `pl: 4 + depth × 14`。点击行仍选中，点击 toggle
+  只折叠/展开。折叠状态复用 `state.expanded`（key `tree:${sid}`），跨 2s 轮询保留。
+- **祖先链自动展开**：`syncTreeReveal` 在路由会话/已选中会话变化时自动展开其祖先链；空/不全的首次快照不会
+  提前锁死，父会话后到时重新展开一次；用户手动收起后同一祖先链下轮询保持收起，直到下次选择/路由变化。
+  归档组仍在 `已归档 N` 折叠段内平铺，`group.counts` 仍统计全部 active 会话。
+- **i18n**：新增 `panel.treeToggle`（带 `{{count}}`），`gui/locales/en.json` / `zh.json` 各 109 key 且集合相等。
+- **测试**：`test/board-shape.mjs` 21 项、`test/gui-psycho-panel.mjs` 154 项（默认折叠/逐级缩进/祖先自动展开/
+  环保护/稳定行）；全量 19 套、`gui/lib/core.js` parity 通过（md5 `864a3af94f06780d1da3fd9f52904873`）。
+
+### Changed
+
+- 版本 bump `0.11.1`（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 一致），
+  发布到 dist-tag `latest`；测试硬编码版本与探针 toast 正则同步。`0.11.1-rc.1` 与更早历史记录保留。
+
 ## [0.11.1-rc.1] - 2026-12-19
 
 > **预发布（dist-tag `next`）**：侧栏看板按 `parent` 组织会话树（默认折叠 + 祖先链自动展开）；
