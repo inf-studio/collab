@@ -1,6 +1,7 @@
 # OpenCode 插件 UI（GUI / TUI）约定
 
-适用于 `gui/`（0.11.x Psychoscript GUI）、`src/gui.tsx`（旧 SolidJS GUI，仅过渡保留）、`src/tui.tsx` 及其测试。
+适用于 `gui/`（0.11.x Psychoscript GUI）、`src/tui.tsx` 及其测试。旧 SolidJS GUI（`src/gui.tsx` /
+`vite.gui.config.ts` / `test/gui-entry.mjs` / `test/gui-panel.mjs`）已在 0.11.0 删除，仅在 0.10.x 历史版本中存在。
 这里的规则来自 0.4.2 / 0.5.1 / 0.11.0 实际踩坑，不是理想设计。
 
 ## 1. 能挂在哪里（Desktop GUI）
@@ -27,11 +28,13 @@ GUI 插件只有这些槽位，**没有左侧应用侧栏**：
 
 ## 2. 一个窗口一个 store、一个轮询
 
-- `src/gui.tsx` 的 `sharedStore` 由 Panel / ComposerPill / HeaderCounts 共用：**一次 RPC 一拍**。
+- GUI 的窗口级 store（0.11.x `gui/lib/store.js`；0.10.x 及更早的 `src/gui.tsx` `sharedStore` 为历史实现）
+  由 Panel / ComposerPill / HeaderCounts 共用：**一次 RPC 一拍**。
   新增 UI 时读同一个 store，禁止再开 `setInterval` 或第二条 RPC 流。
 - 轮询 key **必须包含路由会话 id**（0.5.1 修正）：
 
   ```ts
+  // 【历史：0.10.x 旧 SolidJS GUI 示例；0.11.x Psychoscript 的等价实现见 §2.9.10 / gui/lib/store.js】
   // 轮询按会话 keyed（切会话立即重载），可见性用显式 start/stop，不要放进 key。
   const startPolling = () => {
     // 三个门：已有定时器 / 窗口隐藏 / 没有会话——少一个都会多出请求。
@@ -188,8 +191,10 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 - 测试：`test/gui-psycho.mjs`（manifest/schema/version、core parity、store/轮询/可见性）、`test/gui-psycho-panel.mjs`、
   `test/gui-psycho-p4.mjs`；fake `ui.canvas`/服务必须镜像真实 `opencode.d.ts` 字段（至少断言 viewBox 长度/参数形状）。
   版本一致性：`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION` 必须一致。
-- 过渡期：旧 `src/gui.tsx` / `vite.gui.config.ts` / `test/gui-*.mjs` 用 `@opencode/plugin-legacy`（2.3.0 别名）保持
-  测试到 0.11.0 真机验收；验收后连同 `.cjs` 构建、legacy 别名一并删除。0.11.x 只支持 OpenCode ≥2.6.x。
+- 旧 GUI 清理（0.11.0）：`src/gui.tsx` / `vite.gui.config.ts` / `test/gui-entry.mjs` / `test/gui-panel.mjs` /
+  `@opencode/plugin-legacy` / `.cjs` 构建已全部删除；现行只有 `gui/` 三套测试（`gui-psycho` / `gui-psycho-panel` /
+  `gui-psycho-p4`）与 TUI 测试。`test/snapshot-shape.mjs` 断言旧产物/源码/依赖不再存在。0.11.x 只支持
+  OpenCode ≥2.6.x（0.10.x 及更早使用旧 SolidJS GUI）。
 
 ## 2.10 看板主从布局
 
@@ -421,12 +426,14 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 - 展开**不得**额外 `load()`：明细从已有快照派生，轮询仍由面板/侧栏既有的一次 load 负责。
 - 子元素用 `wrapMode="none"` 保证「一行一条」，否则长 id 会换行错位。
 
-## 5. 测试（`test/tui-render.mjs`、`test/gui-entry.mjs`）
+## 5. 测试（`test/tui-render.mjs`、`test/gui-psycho*.mjs`）
 
 - **TUI**：用 `@opentui/solid` 的 `testRender` + `captureCharFrame` 断言真实字符帧；
   交互要**真触发** `onMouseDown`，不能只断言「props 里有个函数」。
-- **GUI**：直接 require `dist/gui-experimental.cjs`（构建产物，不是源码），用严格 Proxy 假 ctx：
-  读未声明字段即抛错，可顺便证明「没有写 API」；需要 `--conditions=browser` 与
-  `document.addEventListener` 垫片（Solid 委托事件在模块加载时注册）。
+- **GUI（0.11.x Psychoscript）**：`test/gui-psycho.mjs` / `gui-psycho-panel.mjs` / `gui-psycho-p4.mjs` 用 vm
+  CommonJS loader + 假 `@opencode/plugin` / `@opencode/ui` / 服务与 stub 时钟；假 `ui.*` 返回节点描述，
+  断言渲染树、稳定行 key/version、入口注册与 RPC 调用。
+- 历史：0.10.x 旧 GUI 测试（`test/gui-entry.mjs` 直接 require `dist/gui-experimental.cjs` + 严格 Proxy 假 ctx）
+  已于 0.11.0 随旧 GUI 一起删除。
 - 每条新断言做完后做一次**变异验证**（改坏实现，确认断言真的失败），否则视为无效覆盖。
-- 版本号两处（`package.json` / `src/constants.ts` 的 `PLUGIN_VERSION`）必须一致。
+- 版本号四处（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION`）必须一致。

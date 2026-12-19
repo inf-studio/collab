@@ -19,14 +19,16 @@
  *      an open one is, with its age and its claimant;
  *   5. `{ workspace }` narrows sessions and hand-offs;
  *   6. the RPC definition is portable (`id` + one method, no events) and the
- *      GUI bundle `./gui-experimental` exists and requires only the modules the
- *      desktop app provides (no bundled copy of Solid or the SDK);
+ *      0.11.x GUI entry `./gui-experimental` is the Psychoscript manifest
+ *      (`gui/plugin.toml`, contract 1.22, zero-build JS bundle) — the old
+ *      SolidJS `.cjs` bundle, source, tests and legacy dependency are gone;
  *   7. 0.4.2: `{ session }` adds that session's own owner-queue items (oldest
  *      first, revoked items out, nobody else's in) and names no session → the
  *      block is empty instead of a scan of every target;
  *   8. 0.4.2: the GUI panel is visible on a first visit (`opened` is an explicit
  *      "open", `list` returns the tab unless `autoOpen:false`) — the deadlock
- *      that hid the sidebar;
+ *      that hid the sidebar (now asserted on the Psychoscript `list` / panel
+ *      state contract);
  *   9. 0.4.2: `dist/tui.js` exists, imports only host-provided modules, keeps
  *      the panel/slash names, and the package exports `./tui` with OpenTUI peers.
  */
@@ -606,50 +608,62 @@ expect(
   JSON.stringify(output.properties?.locks?.items?.properties)
 );
 
-/* ------------------------------------------------------------- 7. GUI bundle */
+/* ------------------------------------- 7. Desktop GUI manifest (Psychoscript) */
 
-const guiEntry = resolve(import.meta.dirname, '../dist/gui-experimental.cjs');
-const hasGui = existsSync(guiEntry);
-expect('C2 dist/gui-experimental.cjs exists', hasGui, guiEntry);
-if (hasGui) {
-  const bundle = readFileSync(guiEntry, 'utf8');
-  const required = [...bundle.matchAll(/require\("([^"]+)"\)/g)].map(match => match[1]).sort();
-  const allowed = ['@opencode/plugin/gui', 'solid-js', 'solid-js/store', 'solid-js/web'];
+const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
+expect(
+  'C2 package exports ./gui-experimental manifest and ships dist + gui',
+  pkg.exports?.['./gui-experimental'] === './gui/plugin.toml' &&
+    pkg.files?.includes('dist') &&
+    pkg.files?.includes('gui'),
+  JSON.stringify(pkg.exports)
+);
+
+const manifestPath = resolve(import.meta.dirname, '../gui/plugin.toml');
+const initPath = resolve(import.meta.dirname, '../gui/init.js');
+expect(
+  'C2 Psychoscript GUI ships gui/plugin.toml and gui/init.js',
+  existsSync(manifestPath) && existsSync(initPath),
+  `${manifestPath} / ${initPath}`
+);
+if (existsSync(manifestPath) && existsSync(initPath)) {
+  const manifestSource = readFileSync(manifestPath, 'utf8');
+  const initSource = readFileSync(initPath, 'utf8');
   expect(
-    'C2 the GUI bundle requires only modules the desktop app provides',
-    required.every(name => allowed.includes(name)),
-    required.join(', ')
+    'C2 manifest declares id=collab, contract 1.22 and server-rpc capability',
+    /^id\s*=\s*"collab"$/m.test(manifestSource) &&
+      /^contract\s*=\s*"1\.22"$/m.test(manifestSource) &&
+      /^entry\s*=\s*"init\.js"$/m.test(manifestSource) &&
+      /capabilities\s*=\s*\[[^\]]*"server-rpc"/.test(manifestSource)
   );
   expect(
-    'C2 the GUI bundle defines the plugin with a window setup and copy, no electron',
-    /setup\(/.test(bundle) && /i18n:/.test(bundle) && !/require\("electron"\)/.test(bundle)
-  );
-  const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
-  expect(
-    'C2 package exports ./gui-experimental manifest and ships dist + gui',
-    pkg.exports?.['./gui-experimental'] === './gui/plugin.toml' &&
-      pkg.files?.includes('dist') &&
-      pkg.files?.includes('gui'),
-    JSON.stringify(pkg.exports)
+    'C2 Psychoscript GUI defines a window and lists the panel by default, autoOpen:false restores + menu only',
+    initSource.includes('defineWindow') &&
+      /autoOpen\s*!==\s*false/.test(initSource) &&
+      /!autoOpen[\s\S]{0,200}!openList\.includes\(PANEL_ID\)/.test(initSource)
   );
   expect(
-    'C2 the GUI bundle carries the default-visible rule (not the old open-only one)',
-    /autoOpen/.test(bundle)
+    'C2 GUI treats listed/selected/visible panel states as opened (only closed is closed)',
+    initSource.includes("!== 'closed'")
   );
 }
 
-/* --------------------------------------------- 8. GUI first-visit deadlock */
+/* ------------------------- 7b. old SolidJS GUI bundle removed (0.11.0) ----- */
 
-// Static, because the window half needs a desktop app: the two rules that hid
-// the panel were "undefined counts as open" and "only list an already-open tab".
-const guiSource = readFileSync(resolve(import.meta.dirname, '../src/gui.tsx'), 'utf8');
+const guiEntry = resolve(import.meta.dirname, '../dist/gui-experimental.cjs');
+expect('C2 legacy dist/gui-experimental.cjs is no longer built', !existsSync(guiEntry), guiEntry);
 expect(
-  'C2 GUI treats only an explicit "open" as open (a first visit is not open)',
-  guiSource.includes("=== 'open'") && !guiSource.includes("!== 'closed'")
+  'C2 legacy GUI sources and build config are removed',
+  !existsSync(resolve(import.meta.dirname, '../src/gui.tsx')) &&
+    !existsSync(resolve(import.meta.dirname, '../vite.gui.config.ts')) &&
+    !existsSync(resolve(import.meta.dirname, '../test/gui-entry.mjs')) &&
+    !existsSync(resolve(import.meta.dirname, '../test/gui-panel.mjs'))
 );
 expect(
-  'C2 GUI lists the panel by default, and autoOpen:false restores the + menu only',
-  /autoOpen\s*!==\s*false/.test(guiSource) && /autoOpen \|\| input\.open\.includes\(PANEL_TAB\)/.test(guiSource)
+  'C2 package scripts/deps no longer reference the legacy GUI',
+  !('@opencode/plugin-legacy' in (pkg.devDependencies || {})) &&
+    !/vite\.gui\.config|gui-entry\.mjs|gui-panel\.mjs/.test(String(pkg.scripts?.build || '')) &&
+    !/gui-entry\.mjs|gui-panel\.mjs/.test(String(pkg.scripts?.test || ''))
 );
 
 /* ---------------------------------------------------------------- 9. TUI half */

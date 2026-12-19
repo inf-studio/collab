@@ -372,8 +372,8 @@ expect(
 /*
  * R3 (640×360, centre + two rings, labels ≤ 8 code points) and R1/R2 (zoom
  * around the pointer, clamped pan). All of it is pure — no window, no DOM — so
- * this is where the arithmetic is pinned; `test/gui-panel.mjs` only proves the
- * same functions are wired to the wheel / pointer events.
+ * this is where the arithmetic is pinned; `test/gui-psycho-p4.mjs` proves the
+ * same functions are wired to the canvas pointer events.
  */
 expect(
   'GR layout: __internals exports the layout + view functions (pure, no host)',

@@ -941,10 +941,10 @@ OpenCode >=2.6.x Psychoscript：Server.RpcAsync          ctx.client.rpc(CollabSt
 | 产物 | 出口 | 构建 |
 | --- | --- | --- |
 | `gui/plugin.toml` + `gui/init.js` + `gui/lib/*` | `exports["./gui-experimental"]`（OpenCode ≥2.6.x） | 零构建 Psychoscript JS（`require('@opencode/plugin')` / `@opencode/ui`）；`pnpm build` 先用 `scripts/build-gui-core.mjs` 把 `src/core` 纯逻辑打包为 `gui/lib/core.js`（单文件 CJS，无外部/node 依赖） |
-| `dist/gui-experimental.cjs`（过渡，仅旧测试；**不再导出**） | — | `vite.gui.config.ts`（`@opencode/plugin-legacy` 2.3.0 别名；0.11.0 真机验收后删） |
+| `dist/gui-experimental.cjs`（已删除） | — | 0.11.0 起删除旧 SolidJS GUI（`src/gui.tsx` / `vite.gui.config.ts` / 旧 GUI 测试 / `@opencode/plugin-legacy` 别名） |
 | `dist/tui.js` | `exports["./tui"]` | `vite.tui.config.ts`：`generate:'universal'` + `moduleName:'@opentui/solid'`，把 `@opencode/*`、`@opentui/*`、`solid-js` 全部 external |
 
-`pnpm build` = `vp pack`（server）→ `build-gui-core.mjs` → 旧 GUI（过渡）→ TUI。**任一副产物构建失败都不影响
+`pnpm build` = `vp pack`（server）→ `build-gui-core.mjs` → TUI。**任一副产物构建失败都不影响
 `dist/index.js`**（server 零依赖、工具与注入不变）。宿主侧的 TUI peer（`@opentui/core` / `@opentui/solid` /
 `solid-js`）由 OpenCode 自己提供，本包只在 `peerDependencies` 里声明（optional）。
 
@@ -988,11 +988,11 @@ list: input => (input.open.includes(PANEL_TAB) ? [tab] : [])                    
    把插件装到本机，再用标题栏 pill 自证是否加载（0.5.2）——见 §11.11.4
 ```
 
-远端部署（Desktop 连 Linux server）时，GUI bundle 由 **远端** server 提供：
-`GET /api/plugin/gui?id=collab` 返回 `dist/gui-experimental.cjs`——但宿主**不会**为远端窗口加载它
-（§11.11.4）。本机安装后这条请求走本机 sidecar；本机请求 200 但窗口里没标签 → 是 §11.11.1
-的入口判定问题（0.4.1 及更早）；请求本身 404/500 → 先修 server 侧（插件未加载或产物缺失）。裸调这个
-端点得到 **401** 不说明任何事（它只接受 app 主进程的凭据）。
+远端部署（Desktop 连 Linux server）时，GUI manifest 由 **远端** server 提供：
+`GET /api/plugin/gui?id=collab` 返回 `gui/plugin.toml` 的 Psychoscript descriptor（0.11.x；0.10.x 及更早是
+`dist/gui-experimental.cjs`）——但宿主**不会**为远端窗口加载它（§11.11.4）。本机安装后这条请求走本机 sidecar；
+本机请求 200 但窗口里没标签 → 是 §11.11.1 的入口判定问题（0.4.1 及更早）；请求本身 404/500 → 先修 server 侧
+（插件未加载或产物缺失）。裸调这个端点得到 **401** 不说明任何事（它只接受 app 主进程的凭据）。
 
 #### 11.11.3 入口（0.5.1）：命令、会话头计数条、侧栏折叠
 
@@ -1363,8 +1363,8 @@ server/TUI/`src/core/**`/`collab.state` RPC 契约零改动。
 visibility、RPC 信封）、`test/gui-psycho-panel.mjs` 113 项（渲染树/稳定行/入口/i18n）、`test/gui-psycho-p4.mjs`
 73 项（canvas shapes/平移/缩放命中/折叠/点选/hover、四动作确认/回退/刷新/稳定行）；全量 22 套通过；隔离 HOME
 `opencode serve` 2.6.4 验证 `/api/plugin` `features.gui:true`、`/api/plugin/gui?id=collab` 返回 manifest
-descriptor、日志无 legacy 警告。**发布节奏**：先 `0.11.0-rc.1`（dist-tag `next`）在真机确认视觉/交互后，
-再发 `0.11.0`（`latest`）并删除旧 `src/gui.tsx`/`vite.gui.config.ts`/旧 GUI 测试与 `@opencode/plugin-legacy`。
+descriptor、日志无 legacy 警告。**发布节奏**：`0.11.0-rc.1` → `rc.2` → `rc.3`（dist-tag `next`，真机逐轮修复），
+正式版 `0.11.0` 上 `latest` 并删除旧 `src/gui.tsx`/`vite.gui.config.ts`/旧 GUI 测试与 `@opencode/plugin-legacy`（见 §11.11.11）。
 
 **rc.2 真机反馈修复**：mac Desktop 2.6.4 验收发现（a）看板列表不滚动、内容溢出覆盖 footer；
 （b）关系图固定 320×180、overlay 标签 10pt 未缩放导致节点内只显示约 2 个字；
@@ -1379,6 +1379,19 @@ descriptor、日志无 legacy 警告。**发布节奏**：先 `0.11.0-rc.1`（di
 修复：`graph.js` 画布加 `clip: 6`（与 `radius: 6` 一致）；`zoom≠1` 或 `pan≠{0,0}` 时图例行显示 `graph-reset`
 按钮（`graph.reset` = `Reset view` / `复位视图`），点击恢复 1×/居中并清理 `press/drag/lastBlankClick`；
 overlay 标签 `help` 改为完整标题（会话 `title || id`、工作区 `baseName || 全局`）；en/zh 各 108 key。
+
+#### 11.11.11 0.11.0 正式版与旧 GUI 清理（`12-19-collab-gui-psychoscript`）
+
+- `0.11.0-rc.3` 在 mac Desktop 2.6.4 真机验收通过后发布正式版 **`0.11.0`**（`latest`；≤2.5 继续用 `0.10.x`）。
+- 删除旧 SolidJS GUI 过渡兼容：`src/gui.tsx`、`vite.gui.config.ts`、`test/gui-entry.mjs`、`test/gui-panel.mjs`；
+  `package.json` 移除 `vp build -c vite.gui.config.ts`、旧 GUI 测试项与 `@opencode/plugin-legacy`；
+  `tsconfig.json` 移除 `@opencode/plugin/gui*` paths 与 `vite.gui.config.ts` include；`dist/gui-experimental.cjs`
+  不再生成。`test/snapshot-shape.mjs` 改为断言 Psychoscript manifest/入口与「旧 GUI 已删除」。
+- 现行产物：`gui/plugin.toml` + `gui/init.js` + `gui/lib/*`（Psychoscript，contract 1.22）与 `dist/index.js`、
+  `dist/tui.js`；`pnpm build` = `vp pack` → `scripts/build-gui-core.mjs` → `vite.tui.config.ts`。
+- 测试调用套件 21 → 19（测试文件 22 → 20；`gui-entry` / `gui-panel` 移除，保留 `gui-psycho` / `gui-psycho-panel` / `gui-psycho-p4`；`gui-psycho-harness.mjs` 为共享 helper）。
+- `src/core/**`、server 29 工具、TUI、`collab.state` RPC 契约与 `gui/lib/core.js`（md5
+  `354e70045307b16823fcfb23f44547ca`）均不变。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

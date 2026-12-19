@@ -13,12 +13,8 @@
     "allowImportingTsExtensions": true,
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
-    "types": ["node"],
-    "paths": {
-      "@opencode/plugin/gui": ["./node_modules/@opencode/plugin-legacy/dist/gui/index.d.ts"],
-      "@opencode/plugin/gui/vite": ["./node_modules/@opencode/plugin-legacy/dist/gui/vite.d.ts"]
-    }
+    "types": ["node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.gui.config.ts", "vite.tui.config.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.tui.config.ts"],
   "exclude": ["node_modules", "dist", "test"]
 }

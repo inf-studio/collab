@@ -1,8 +1,8 @@
 // Pure formatting helpers for the Psychoscript GUI (no DOM, no Node).
 //
-// Ported verbatim from the legacy `src/gui.tsx` helpers: the same compact
-// durations, clock, sid shortening and workspace label, so the migrated board
-// renders the same strings.
+// Ported verbatim from the 0.10.x SolidJS GUI helper implementations: the same
+// compact durations, clock, sid shortening and workspace label, so the migrated
+// board renders the same strings.
 'use strict';
 
 /**

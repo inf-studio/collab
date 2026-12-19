@@ -5,6 +5,46 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-19
+
+> **正式版（dist-tag `latest`）**：Desktop GUI 迁移到 OpenCode 2.6.x 的 **Psychoscript** 插件格式（contract 1.22），
+> 并通过 rc.1 → rc.3 真机验收；同时删除旧 SolidJS GUI 过渡兼容。**本版只支持 OpenCode ≥2.6.x**；≤2.5 继续用 0.10.x。
+
+### Added
+
+- **Psychoscript Desktop GUI（`gui/`）**：`./gui-experimental` 导出 `gui/plugin.toml`，`capabilities=["server-rpc"]`，
+  `gui/init.js` 用 `plugin.defineWindow` 装配窗口级快照 store 与六个入口：侧栏看板 Panel、命令 `collab.open`
+  （`mod+shift+l` / `/collab`，无会话时探针 toast）、`session.panel` `+` 菜单项、标题栏 `collab N` pill、
+  `session.header` 计数条、composer pill。
+- **看板全量对齐**：双栏/窄屏单栏、工作区分组、archived 折叠、spawned 行、孤儿 locks/handoffs/queue、契约徽标与
+  详情、只读人类决策清单（点行只打开对应会话）、状态行/只读与不可达提示；选中与折叠跨 2s 轮询保留。
+- **`ui.canvas` 关系图**：复用 `src/core` 的 `buildGraph` / `layoutGraph` / `zoomBy` / `clampPan` / `viewBoxOf`
+  （构建期打包为 `gui/lib/core.js`）；缩放（0.6–2.5）、拖拽平移、点节点联动选中、悬停高亮、`+N` 折叠；
+  `viewBox` 为 `[width, height]` 二元组并把 shapes 平移到视图坐标。
+- **写操作行**：escalate / freeze / unfreeze / archive 经 `Dialog.PromptAsync/ConfirmAsync` 确认（无 Dialog 时
+  两击回退），`Server.RpcAsync('collab.state', method, input)` 调用、toast 结果并刷新快照；`snapshot.actions === false`
+  时隐藏。
+- **数据层与稳定性**：单窗口单 store、2s 单飞轮询、切 routed session/server 立即 adopt 并丢弃迟到响应、
+  `App.VisibilityChanged` 隐藏暂停/恢复单 timer、`ctx.Disposing`/`task.signal` 清理；
+  兼容 2.6.4 `{input}` → `{output}` RPC 信封；稳定 keyed `view.each` / `view.Memo` 行在轮询刷新时不重建。
+- **i18n**：`gui/locales/en.json` / `zh.json`（各 108 key），locale 纳入所有 memo/each version。
+
+### Fixed
+
+- **看板滚动布局（rc.2）**：根列不再滚动（固定头尾），侧栏/详情各自有界滚动，修复列表溢出覆盖 footer。
+- **响应式关系图（rc.2）**：画布尺寸由 `PanelProps.width` 推导（180–560 点、16:9），overlay 标签字号/命中框随
+  `min(scaleX, scaleY)` 缩放。
+- **宿主排队诚实缺失（rc.2）**：2.6.x 无 prompt pending API 时会话头第四数显示 `n/a`（不再假 0）。
+- **画布裁切/复位/tooltip（rc.3）**：`ui.canvas` 声明 `clip: 6` 把 shapes/children 限制在画布圆角内（修复缩放
+  平移后空节点与图形越界）；缩放/平移时显示复位按钮 `graph.reset`；节点 tooltip 显示完整标题而非 id。
+
+### Changed
+
+- **删除旧 SolidJS GUI**：移除 `src/gui.tsx`、`vite.gui.config.ts`、`test/gui-entry.mjs`、`test/gui-panel.mjs`、
+  `@opencode/plugin-legacy` devDependency、旧 `.cjs` 构建与 `tsconfig.json` paths；`dist/gui-experimental.cjs`
+  不再生成。`pnpm build` = `vp pack` → `scripts/build-gui-core.mjs` → TUI 构建。测试调用套件 21 → 19（测试文件 22 → 20）。
+  `src/core/**`、server 29 工具、TUI、`collab.state` RPC 契约均未改（`gui/lib/core.js` md5 不变）。
+
 ## [0.11.0-rc.3] - 2026-12-19
 
 > **预发布（dist-tag `next`）**：修复 0.11.0-rc.2 在 mac Desktop 2.6.4 真机验收发现的「关系图仍有异常」。
