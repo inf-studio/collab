@@ -1393,7 +1393,7 @@ overlay 标签 `help` 改为完整标题（会话 `title || id`、工作区 `bas
 - `src/core/**`、server 29 工具、TUI、`collab.state` RPC 契约与 `gui/lib/core.js`（md5
   `354e70045307b16823fcfb23f44547ca`）均不变。
 
-#### 11.11.12 未发布：侧栏会话树（`12-19-sidebar-session-tree`）
+#### 11.11.12 0.11.1-rc.1：侧栏会话树（`12-19-sidebar-session-tree`，预发布 dist-tag `next`）
 
 `src/core/board.ts` + `gui/lib/panel.js`：`BoardSession.parent?` 仅在快照带 `parent` 时透传（无 parent 不写该键，
 旧 board JSON 形状不变）；本次仅 `BoardSession` 可选 `parent` 透传，server/TUI/`collab.state` RPC 契约未改。每个工作区的 **active 会话** 按 `parent` 组织为树：只有同组 active 的 parent 才建边
@@ -1407,6 +1407,14 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 轮询不会重新展开，仅在下一次选择/路由变化或链变化时按新目标重新展开（折叠隐藏选中行不清 selected，详情仍按 `findSession` 显示）。
 归档会话仍在 `已归档 N` 折叠段内平铺；`group.counts` 仍统计全部 active 会话；`panel.treeToggle` 文案 en/zh 各新增 1 条（各 109）。
 测试：`test/board-shape.mjs` 21 项、`test/gui-psycho-panel.mjs` 154 项（3b 段：默认折叠/逐级缩进/自动展开含空快照与父后到回归/环保护/稳定行）。
+
+**发布（0.11.1-rc.1，dist-tag `next`）**：版本四处一致 bump（`package.json` / `gui/plugin.toml` / `gui/init.js` /
+`src/constants.ts` 的 `PLUGIN_VERSION`），测试硬编码 `version: '0.11.1-rc.1'` 同步。发布门禁：`pnpm test` 19 套全绿
+（`test/board-shape.mjs` 21、`test/gui-psycho-panel.mjs` 154、`test/gui-psycho.mjs` 74、`test/gui-psycho-p4.mjs` 89 等）、
+`pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、`git diff --check` 全过；
+`gui/lib/core.js` 未手改，md5 仍为 `864a3af94f06780d1da3fd9f52904873`（parity 通过）；en/zh 各 109 key 且集合相等。
+`CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.0-rc.*/0.11.0 记录不变。
+**发布节奏**：先发 `0.11.1-rc.1` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.1`（`latest`）；`0.11.0` 正式版不变。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

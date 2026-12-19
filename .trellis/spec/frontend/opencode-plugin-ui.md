@@ -464,3 +464,5 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
   已于 0.11.0 随旧 GUI 一起删除。
 - 每条新断言做完后做一次**变异验证**（改坏实现，确认断言真的失败），否则视为无效覆盖。
 - 版本号四处（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION`）必须一致。
+- 侧栏会话树（0.11.1-rc.1 起）：见 §2.15；测试计数 `test/board-shape.mjs` 21、`test/gui-psycho-panel.mjs` 154，
+  `gui/lib/core.js` md5 `864a3af94f06780d1da3fd9f52904873`（`core.js` 由 `pnpm build` 确定性重建，不手改）。

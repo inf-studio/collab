@@ -15,7 +15,7 @@ const { createActionState } = require('./lib/actions.js');
 const entries = require('./lib/entries.js');
 const interact = require('./lib/interact.js');
 
-const PLUGIN_VERSION = '0.11.0';
+const PLUGIN_VERSION = '0.11.1-rc.1';
 const PANEL_ID = 'main';
 
 module.exports = plugin.defineWindow((ctx) => {
