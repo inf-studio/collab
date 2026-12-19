@@ -94,6 +94,102 @@ function findSession(board, sid) {
   return undefined;
 }
 
+/* -------------------------------------------------------------- session tree */
+
+/** Left indent per tree level (points); the base row padding is 4. */
+const TREE_INDENT = 14;
+
+/**
+ * Deterministic sibling order: busy first, then sid (same rule `buildBoard`
+ * uses for active sessions).
+ * @param {any} left
+ * @param {any} right
+ */
+function compareSessions(left, right) {
+  return (
+    Number(Boolean(right && right.busy)) - Number(Boolean(left && left.busy)) ||
+    String(left && left.sid).localeCompare(String(right && right.sid))
+  );
+}
+
+/**
+ * Builds the per-workspace session tree from the board's **active** sessions
+ * (`BoardSession.parent`, passed through by `core/board.ts`).
+ *
+ * - Only a parent that is also an active session of the same group makes an
+ *   edge; missing / archived / cross-workspace / self parents fall back to a
+ *   root (no cross-workspace nesting).
+ * - Roots and siblings sort by `compareSessions`; children are emitted in
+ *   depth-first pre-order with their depth.
+ * - After the real roots, any still-unvisited session (a self/multi-node cycle)
+ *   becomes a top-level root in the same deterministic order, so every session
+ *   appears exactly once and no traversal can loop.
+ * - `descendants` counts every nested child (used by the fold indicator).
+ * @param {any[]} sessions
+ * @returns {any[]} root nodes `{ sid, session, depth, children, descendants }`
+ */
+function buildSessionTree(sessions) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  /** @type {Map<string, any>} */
+  const bySid = new Map();
+  for (const session of list) {
+    if (!session || !session.sid) continue;
+    const sid = String(session.sid);
+    if (!bySid.has(sid)) bySid.set(sid, session);
+  }
+  const entries = [...bySid.values()].sort(compareSessions);
+  /** @type {Map<string, any[]>} */
+  const childrenOf = new Map();
+  /** @type {any[]} */
+  const roots = [];
+  for (const session of entries) {
+    const sid = String(session.sid);
+    const parent = session.parent ? String(session.parent) : '';
+    if (parent && parent !== sid && bySid.has(parent)) {
+      const siblings = childrenOf.get(parent);
+      if (siblings) siblings.push(session);
+      else childrenOf.set(parent, [session]);
+    } else {
+      roots.push(session);
+    }
+  }
+  for (const siblings of childrenOf.values()) siblings.sort(compareSessions);
+
+  /** @type {Set<string>} */
+  const visited = new Set();
+  /** @param {any} session @param {number} depth */
+  const visit = (session, depth) => {
+    const sid = String(session.sid);
+    visited.add(sid);
+    const node =
+      /** @type {{ sid: string, session: any, depth: number, children: any[], descendants: number }} */ ({
+        sid,
+        session,
+        depth,
+        children: [],
+        descendants: 0
+      });
+    for (const child of childrenOf.get(sid) || []) {
+      if (visited.has(String(child.sid))) continue;
+      node.children.push(visit(child, depth + 1));
+    }
+    node.descendants = node.children.reduce((total, child) => total + 1 + child.descendants, 0);
+    return node;
+  };
+
+  /** @type {any[]} */
+  const treeRoots = [];
+  for (const session of roots) {
+    if (visited.has(String(session.sid))) continue;
+    treeRoots.push(visit(session, 0));
+  }
+  for (const session of entries) {
+    if (visited.has(String(session.sid))) continue;
+    treeRoots.push(visit(session, 0));
+  }
+  return treeRoots;
+}
+
 /* --------------------------------------------------------------- panel state */
 
 /**
@@ -115,12 +211,13 @@ function createPanelState(ctx, store, deps) {
   const fallbackT = key => key;
   const t = deps && typeof deps.t === 'function' ? deps.t : fallbackT;
   const local = ctx.CreateSignal();
-  /** @type {{ selected: string | null, selectedWorkspace: string | null, expanded: Set<string>, decisionOpen: boolean }} */
+  /** @type {{ selected: string | null, selectedWorkspace: string | null, expanded: Set<string>, decisionOpen: boolean, revealKey: string | null }} */
   const data = {
     selected: null,
     selectedWorkspace: null,
     expanded: new Set(),
-    decisionOpen: false
+    decisionOpen: false,
+    revealKey: null
   };
   let disposed = false;
   /** @type {any[]} */
@@ -168,6 +265,72 @@ function createPanelState(ctx, store, deps) {
     emit();
   };
 
+  /**
+   * Auto-expands the ancestor chain of the routed (`current`) and selected
+   * session, default-collapsed tree nodes otherwise. The reveal signature
+   * includes each target's resolved ancestor chain in the current board, so:
+   *
+   *  - an empty / partial first snapshot never locks the signature (the target
+   *    or a later-appearing parent changes the chain → next render reveals);
+   *  - a parent session appearing on a later poll (root → child topology)
+   *    changes the chain and reveals once;
+   *  - a user who collapses a node by hand keeps it collapsed across 2 s polls
+   *    while the chain is unchanged.
+   *
+   * Never calls `emit()`: callers run this during render, before the sidebar
+   * rows are derived.
+   * @param {any[]} board
+   * @param {string} current
+   */
+  const syncTreeReveal = (board, current) => {
+    const routed = current ? String(current) : '';
+    const selected = data.selected ? String(data.selected) : '';
+    /** @type {Map<string, string[] | null>} target → resolved ancestor sids (nearest first) */
+    const chains = new Map();
+    /** @param {string} target @returns {string[] | null} */
+    const chainFor = target => {
+      for (const group of Array.isArray(board) ? board : []) {
+        /** @type {Map<string, any>} */
+        const active = new Map();
+        for (const session of group.sessions || []) {
+          if (session && session.sid) active.set(String(session.sid), session);
+        }
+        if (!active.has(target)) continue;
+        /** @type {string[]} */
+        const chain = [];
+        /** @type {Set<string>} */
+        const seen = new Set([target]);
+        let parent = active.get(target).parent ? String(active.get(target).parent) : '';
+        while (parent && active.has(parent) && !seen.has(parent)) {
+          chain.push(parent);
+          seen.add(parent);
+          const node = active.get(parent);
+          parent = node && node.parent ? String(node.parent) : '';
+        }
+        return chain;
+      }
+      return null;
+    };
+    /** @type {string[]} */
+    const targets = [];
+    if (routed) targets.push(routed);
+    if (selected && selected !== routed) targets.push(selected);
+    for (const target of targets) chains.set(target, chainFor(target));
+    /** @param {string} target */
+    const chainSig = target => {
+      if (!target) return '';
+      const chain = chains.get(target);
+      return chain ? chain.join(',') : '?';
+    };
+    const signature = `${routed}\u0000${selected}\u0000${chainSig(routed)}\u0000${chainSig(selected)}`;
+    if (data.revealKey === signature) return;
+    data.revealKey = signature;
+    for (const chain of chains.values()) {
+      if (!chain) continue;
+      for (const ancestor of chain) data.expanded.add(`tree:${ancestor}`);
+    }
+  };
+
   function checkGone() {
     if (disposed) return;
     const snapshot = store && store.state ? store.state.data : undefined;
@@ -201,6 +364,9 @@ function createPanelState(ctx, store, deps) {
     },
     /** @param {string} key */
     isExpanded: key => data.expanded.has(key),
+    get revealKey() {
+      return data.revealKey;
+    },
     version: () => local.Version(),
     select,
     pickSession,
@@ -208,6 +374,7 @@ function createPanelState(ctx, store, deps) {
     back,
     toggleExpanded,
     toggleDecisions,
+    syncTreeReveal,
     checkGone,
     dispose() {
       if (disposed) return;
@@ -518,10 +685,52 @@ function spawnRow(child, t, keyPrefix, keySuffix) {
 
 /**
  * @param {any} session
- * @param {{ selected: boolean, current: string, t: any, ctx: any, store: any, onSelect: () => void }} opts
+ * @param {{
+ *   selected: boolean,
+ *   current: string,
+ *   t: any,
+ *   ctx: any,
+ *   store: any,
+ *   onSelect: () => void,
+ *   locale?: string,
+ *   tree?: {
+ *     depth: number,
+ *     hasChildren: boolean,
+ *     expanded: boolean,
+ *     descendants: number,
+ *     onToggle: () => void
+ *   }
+ * }} opts
  */
 function sessionRowNode(session, opts) {
   const { selected, current, t, ctx, store, onSelect } = opts;
+  const tree = opts.tree || null;
+  const depth = tree && typeof tree.depth === 'number' ? tree.depth : 0;
+  const toggleNode =
+    tree && tree.hasChildren
+      ? ui.box(
+          {
+            key: 'session-tree-toggle',
+            role: 'button',
+            cursor: 'pointer',
+            px: 2,
+            radius: 2,
+            minW: 28,
+            shrink: false,
+            hover: 'surface-hover',
+            help: t('panel.treeToggle', { count: tree.descendants }),
+            onPress: () => tree.onToggle()
+          },
+          [
+            ui.text(`${tree.expanded ? '▾' : '▸'} ${tree.descendants}`, {
+              key: 'session-tree-toggle-text',
+              size: 11,
+              color: 'text-weak',
+              noWrap: true
+            })
+          ]
+        )
+      : ui.box({ key: 'session-tree-spacer', minW: 28, shrink: false }, []);
   const titleBox = ui.box(
     {
       key: 'session-title',
@@ -592,7 +801,8 @@ function sessionRowNode(session, opts) {
       selected: Boolean(selected),
       cursor: 'pointer',
       radius: 4,
-      px: 4,
+      pl: 4 + depth * TREE_INDENT,
+      pr: 4,
       py: 2,
       hover: 'surface-hover',
       help: session.sid,
@@ -600,6 +810,7 @@ function sessionRowNode(session, opts) {
     },
     [
       ui.row({ key: 'session-inner', gap: 6, align: 'start', minW: 0 }, [
+        toggleNode,
         ui.text(selected ? '›' : '·', { key: 'session-caret', size: 11, color: 'text-weak', w: 10 }),
         dot,
         ui.col({ key: 'session-body', gap: 1, grow: 1, minW: 0 }, [main, meta])
@@ -701,6 +912,14 @@ function sessionRowDescriptor(session, opts) {
       session.contract || null,
       Boolean(opts.selected),
       opts.current === session.sid,
+      opts.tree
+        ? [
+            opts.tree.depth,
+            Boolean(opts.tree.hasChildren),
+            Boolean(opts.tree.expanded),
+            opts.tree.descendants
+          ]
+        : null,
       opts.locale
     ]),
     build: () => sessionRowNode(session, opts)
@@ -743,19 +962,39 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current) {
           onSelectWorkspace: workspace => state.selectWorkspace(workspace)
         })
     });
-    for (const session of group.sessions) {
-      rows.push(
-        sessionRowDescriptor(session, {
-          selected: state.selected === session.sid,
-          current,
-          t,
-          ctx,
-          store,
-          locale,
-          onSelect: () => state.select(session.sid)
-        })
-      );
-    }
+    // Active sessions are nested by `parent` (core board pass-through). Tree
+    // nodes are collapsed by default; `state.expanded` holds `tree:${sid}` for
+    // user toggles and auto-revealed ancestor chains. Hidden children are not
+    // emitted as rows; a leaf renders the same `session:${sid}` key at depth 0.
+    /** @param {any[]} nodes */
+    const pushTreeRows = nodes => {
+      for (const node of nodes) {
+        const sid = node.sid;
+        const hasChildren = node.children.length > 0;
+        const expandKey = `tree:${sid}`;
+        const expanded = hasChildren && state.isExpanded(expandKey);
+        rows.push(
+          sessionRowDescriptor(node.session, {
+            selected: state.selected === sid,
+            current,
+            t,
+            ctx,
+            store,
+            locale,
+            onSelect: () => state.select(sid),
+            tree: {
+              depth: node.depth,
+              hasChildren,
+              expanded,
+              descendants: node.descendants,
+              onToggle: () => state.toggleExpanded(expandKey)
+            }
+          })
+        );
+        if (expanded) pushTreeRows(node.children);
+      }
+    };
+    pushTreeRows(buildSessionTree(group.sessions));
     if (group.archived.length > 0) {
       const expandKey = `archived:${group.workspace}`;
       const expanded = state.isExpanded(expandKey);
@@ -1381,6 +1620,7 @@ function renderPanel(view, props, deps) {
       children.push(decisionInboxNode(data.decisions, state, deps));
     }
     const board = core.buildBoard(data, [], Date.now(), current);
+    if (typeof state.syncTreeReveal === 'function') state.syncTreeReveal(board, current);
     const visibleGroups = board.filter(
       group => group.sessions.length > 0 || group.archived.length > 0
     );
@@ -1452,6 +1692,8 @@ function renderPanel(view, props, deps) {
 module.exports = {
   CONTRACT_LABEL_KEYS,
   NARROW_MAX_WIDTH,
+  TREE_INDENT,
+  buildSessionTree,
   createPanelState,
   isClickableDecision,
   isNarrow,

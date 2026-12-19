@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/opencode-plugin-ui.md", "reason": "Psychoscript GUI 槽位、稳定行/version、单一轮询与测试约定（侧栏渲染与状态需遵守）"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "窗口本地状态跨轮询保留、selection/expanded 等 UI state 规则"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "父子关系派生应放 core/board 单一派生，不在 GUI 重复实现"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "SnapshotSession.parent → BoardSession → GUI 树的跨层数据流与兼容"}

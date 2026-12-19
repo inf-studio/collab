@@ -916,7 +916,7 @@ OpenCode >=2.6.x Psychoscript：Server.RpcAsync          ctx.client.rpc(CollabSt
 | 会话头计数条（0.5.1；0.6.0 起四个数） | `持有 N · 排队 M · 待受保护 K · 宿主排队 J`（与面板**同一个 store / 同一次 2 s 轮询**；口径见上文「四个数」），点一下开面板；无快照时**整条不渲染**（不显示 `0`），server 不可达时 `collab: n/a` 且仍可点（面板里有横幅与原因）。这次轮询带 `session: <路由会话>`，否则 `queue` 按契约恒为空；`宿主排队` 不经过 RPC，直接读宿主已同步的 `server.data.session.pending`（首次 `sync` 一次，失败静默 0） |
 | 标题栏 pill（0.5.2） | 常驻：无快照时就是 `collab`（**不显示 `0`**），有快照时 `collab N`（N = 租约 + 未闭环交接 + 本会话队列）。**有路由会话** → `ctx.layout.open("collab:main", session)`；**没有会话** → `ctx.toast.show` 弹「Collab GUI 已加载」（`probe.description` 含插件版本 / `id` / 面板 key / app 版本、platform 与数据源 `server=`）。它同时是本插件在窗口里的**自证**：弹得出来 = GUI 加载了，弹不出来 = 这个窗口没加载。只读（`toast.show` + `layout.open`） |
 | 数据源（0.5.3） | 快照请求走**当前路由会话所属服务器**：`ctx.sessions.current()?.server?.client`，缺失（老宿主 / 无 `server`）时回退 `ctx.client`。远端会话 → 远端服务器的 `collab.state.snapshot`（`session` 参数仍是该远端会话 id）；本机会话 → 本机 sidecar。跨服务器/跨会话切换**立即**以新 client 重请求，上一台服务器的迟到回包**丢弃**（见 §11.11.5）；面板顶部在远端时显示 `@<server.id>`，本机不显示（避免噪音） |
-| 侧栏 `collab` 面板（`region:"side"`, `width:"narrow"`） | 0.8.0 **主从布局**（§11.11.7）：左列表 `320px` / 右详情 `1fr`（CSS grid），窄窗口（`≤640px`，即 `max-width:640px`）回落单栏。左列表仍是 0.6.0 的三层结构：工作区头（`N 会话 · M 锁 · K 交接 · A 已归档`）→ 活跃会话行（agent + 徽标 `🔒n` / `⏳n` / `‹m›` / `⇢k` / `[archived]` / `[frozen]` / `[urgent]`）→ `已归档 N` 折叠段。点行 = **单选**该会话（`›` 高亮 + 右详情），不再行内展开；右详情自上而下是会话头（标题 / agent / **完整 sid** / 徽标）→ 关系图槽位 → 动作行槽位 → items（锁 / 交接 / owner 队列 / `↳` 拉起的会话）。选中是组件本地信号，2 s 轮询换快照**不会重置**；选中的会话从快照消失才清空并 toast「该会话已不在快照中」。租约本身是全局的，按「第一个是已列会话的持有者/排队者」归到对应工作区，否则落「全局」组 |
+| 侧栏 `collab` 面板（`region:"side"`, `width:"narrow"`） | 0.8.0 **主从布局**（§11.11.7）：左列表 `320px` / 右详情 `1fr`（CSS grid），窄窗口（`≤640px`，即 `max-width:640px`）回落单栏。左列表仍是 0.6.0 的三层结构：工作区头（`N 会话 · M 锁 · K 交接 · A 已归档`）→ 活跃会话行（agent + 徽标 `🔒n` / `⏳n` / `‹m›` / `⇢k` / `[archived]` / `[frozen]` / `[urgent]`）→ `已归档 N` 折叠段。活跃会话行按 `parent` 组织为树（同工作区 active 内有效父会话才嵌套，缺失/归档/跨工作区/自环回退为根）：**默认折叠**（父行 `▸ N` 后代总数，点击 `▾ N` 展开/收起），当前路由会话与已选中会话的祖先链自动展开，用户手动收起后保持到下次选择/路由变化；折叠状态跨 2 s 轮询保留；已归档仍在 `已归档 N` 折叠段内平铺。点行 = **单选**该会话（`›` 高亮 + 右详情），不再行内展开；右详情自上而下是会话头（标题 / agent / **完整 sid** / 徽标）→ 关系图槽位 → 动作行槽位 → items（锁 / 交接 / owner 队列 / `↳` 拉起的会话）。选中是组件本地信号，2 s 轮询换快照**不会重置**；选中的会话从快照消失才清空并 toast「该会话已不在快照中」。租约本身是全局的，按「第一个是已列会话的持有者/排队者」归到对应工作区，否则落「全局」组 |
 | composer pill | 当前会话「锁 N · 等待 M」；`success` 只持有 / `warning` 排第 1 位 / `danger` 排在更后面。展开是逐条租约（只显示，不可操作） |
 | 刷新 | 有会话挂载时每 2 s 一次；**窗口隐藏时停止**、恢复可见后立即以当前会话继续（监听 `visibilitychange`，0.5.2 起；以前读 `document.hidden` 不是响应式的，隐藏不真停、隐藏时挂载的窗口也永不启动）；面板、pill、计数条、标题栏 pill 共用一个轮询与一份 store。0.5.2（R-7）：本轮请求发出后会记住目标会话，回包时若路由会话已经变了（且未隐藏 / 未 dispose）就**补排一次**——切换瞬间恰好有请求在飞也不会把新会话的 `queue` 压到下一个 tick；`inFlight` 仍然防并发，未切换不补排。0.5.3：轮询 key 改为 `${server.id}\n${session.id}`，切换服务器即重建；请求前后比对 key，不一致的回包丢弃 |
 | 不可达 | RPC 被 reject（server 停 / 插件禁用 / 版本不匹配）→ 顶部「server 不可达：<原因>」，**保留上一份快照**；server 部分与工具完全不受影响 |
@@ -1347,7 +1347,7 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 | 图 | `ui.canvas`：**`viewBox` 是 `[width, height]` 二元组**（不是 SVG 四元组）；所有 `CanvasOp` 坐标要自己平移到视图坐标（world − box.x/box.y），命中测试仍用世界坐标 |
 | 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单 `opened` 应 `state !== 'closed'`（`listed` 也算已打开）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
 | 可见性 | 无 DOM `document.hidden`；订阅 `App.VisibilityChanged`：隐藏 stop、恢复 start（复用单 timer） |
-| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 108）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
+| i18n | `gui/locales/en.json` / `zh.json`（flat key，各 109）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
 | 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头第四个数「宿主排队」显示 **`n/a`**（`header.na`，不再假 0；若宿主真有 `pending.list` 仍显示真实数字） |
 | 真机反馈（rc.2） | ① 看板：根列不滚动，`split` `align:"stretch"` + 侧栏/详情 `h:"full", minH:0` 各自有界滚动，footer 固定在底部不重叠；② 关系图：`canvasSizeOf(PanelProps.width)` 响应式（180–560 点、16:9），overlay 标签字号/高度随 `min(scaleX,scaleY)` 缩放；尺寸进 memo version；③ 宿主排队无 API 时显示 `n/a` |
 | 真机反馈（rc.3） | ① `ui.canvas` 默认**不裁切 `shapes`**（overlay 子节点会被宿主裁切）：声明 `clip: 6`（与 `radius: 6` 一致）把形状与 children 限制在画布圆角内，修复缩放/平移后空节点 + 图形越界；② `zoom≠1` 或 `pan≠{0,0}` 时图例行显示 `graph-reset` 按钮，恢复 1×/居中并清理按压/拖拽/双击状态；③ 节点 overlay 标签 `help` 用完整标题（会话 `title || id`、工作区 `baseName || 全局`），`GRAPH_LABEL_MAX` 截断不变 |
@@ -1392,6 +1392,21 @@ overlay 标签 `help` 改为完整标题（会话 `title || id`、工作区 `bas
 - 测试调用套件 21 → 19（测试文件 22 → 20；`gui-entry` / `gui-panel` 移除，保留 `gui-psycho` / `gui-psycho-panel` / `gui-psycho-p4`；`gui-psycho-harness.mjs` 为共享 helper）。
 - `src/core/**`、server 29 工具、TUI、`collab.state` RPC 契约与 `gui/lib/core.js`（md5
   `354e70045307b16823fcfb23f44547ca`）均不变。
+
+#### 11.11.12 未发布：侧栏会话树（`12-19-sidebar-session-tree`）
+
+`src/core/board.ts` + `gui/lib/panel.js`：`BoardSession.parent?` 仅在快照带 `parent` 时透传（无 parent 不写该键，
+旧 board JSON 形状不变）；本次仅 `BoardSession` 可选 `parent` 透传，server/TUI/`collab.state` RPC 契约未改。每个工作区的 **active 会话** 按 `parent` 组织为树：只有同组 active 的 parent 才建边
+（缺失 / 归档 / 跨工作区 / 自指都回退为根，不跨工作区嵌套），roots 与同级 children 仍按 `busy desc → sid.localeCompare`
+排序，DFS pre-order 逐节点恰好渲染一次（自环/多节点环在真实根之后按同一顺序补为根，`descendants` 递归计数）。
+树节点**默认折叠**：父行显示 `▸ N`（N = 全部后代数，`▾ N` 展开），toggle key `session-tree-toggle` 嵌在行内但不进
+title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth × 14`（无子会话留等宽占位）；`state.expanded` 复用，key `tree:${sid}`
+（与 `archived:${workspace}` 不冲突），跨 2 s 轮询保留。**当前路由会话与已选中会话的祖先链自动展开**：`syncTreeReveal`
+在 `renderPanel` 构建 board 后按路由/选择目标 **及其在 board 中解析出的祖先链** 生成 reveal 签名变化时才加祖先 key、不 `emit`——
+空/不全的首次快照记为未解析不会提前锁死，后续目标或父会话出现（root→child 拓扑变化）会重新展开一次；用户手动收起后同一祖先链下
+轮询不会重新展开，仅在下一次选择/路由变化或链变化时按新目标重新展开（折叠隐藏选中行不清 selected，详情仍按 `findSession` 显示）。
+归档会话仍在 `已归档 N` 折叠段内平铺；`group.counts` 仍统计全部 active 会话；`panel.treeToggle` 文案 en/zh 各新增 1 条（各 109）。
+测试：`test/board-shape.mjs` 21 项、`test/gui-psycho-panel.mjs` 154 项（3b 段：默认折叠/逐级缩进/自动展开含空快照与父后到回归/环保护/稳定行）。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 

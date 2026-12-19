@@ -19,6 +19,7 @@
   "panel.sessions.other": "{{count}} sessions",
   "panel.workspaceCounts": "{{sessions}} sessions · {{locks}} leases · {{handoffs}} hand-offs · {{archived}} archived",
   "panel.archived": "Archived {{count}}",
+  "panel.treeToggle": "child sessions ({{count}}) · click to fold or expand",
   "panel.badgeHeld": "leases held",
   "panel.badgeWaiting": "leases queued",
   "panel.badgeHandoffs": "open hand-offs",

@@ -141,3 +141,18 @@
 - 发布：tag `v0.11.0`，CI `50458090324` success；dist-tags `latest: 0.11.0` / `next: 0.11.0-rc.3`。
 - 安装：Linux `collab:active:v0.11.0`（features 全 true）；mac 2.6.4 CLI 安装并改配置，cache 有
   `collab@0.11.0`（package/toml/dist 均 0.11.0）。任务归档。
+
+## 2026-12-19 · 侧栏会话树（`12-19-sidebar-session-tree`，未发布）
+
+- 用户截图反馈侧边看板按工作区平铺，子会话应挂主会话下；建任务并规划（Q1 默认折叠+可折叠、Q2 自动展开当前/选中祖先链），`task.py start` 后实现。
+- 实现：`src/core/board.ts` `BoardSession.parent?` 可选透传（无 parent 不写键，旧 JSON 形状不变），重建 `gui/lib/core.js`
+  （md5 `864a3af94f06780d1da3fd9f52904873`）；`gui/lib/panel.js` `buildSessionTree`（同工作区 active 按 parent、缺失/归档/跨区/自环回退根、
+  busy desc + sid 排序、DFS pre-order、环保护、后代总数）、`syncTreeReveal`（签名含 routed/selected 及各自解析祖先链：空快照/父后到
+  不提前锁死、同链手动收起保持）、默认折叠树行 `▸ N`/`▾ N` + `session-tree-toggle` + `pl: 4+depth×14`、稳定行 version 纳入树字段；
+  en/zh 各新增 `panel.treeToggle`（各 109 key）；README/docs/spec 同步（docs §11.11.12 未发布小节）。
+- 复核：首轮 FAIL（必改 2：syncTreeReveal 提前 stamp 导致空快照/父后到不自动展开；docs 误改 rc.1/rc.3 历史计数）→ 修复并补回归
+  （`gui-psycho-panel` 148 → 154；含空 sessions 首帧、root→child 拓扑变化、手动收起保持、三节点环）→ 复审 **PASS with nits**
+  （docs 小节归属/重复措辞已顺手修）。
+- 门禁：`pnpm test` 19 套全绿（gui-psycho 74 / panel 154 / p4 89 / board-shape 21 / tui-render 72 + 其余）；`pnpm typecheck`、
+  `tsc --noEmit -p gui`、`check-skill`、`git diff --check` 全过；`core.js` parity 通过。
+- 状态：实现已提交（见下一条 commit），**未 bump 版本/未发布**；待用户决定发布节奏（建议 `0.11.1`）与真机验收。

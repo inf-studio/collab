@@ -61,6 +61,12 @@ export interface BoardSession {
   busy: boolean;
   /** Absolute workspace directory (`''` = the global group). */
   workspace: string;
+  /**
+   * The session's parent id when the snapshot carries one. Optional and
+   * omitted when absent so an old snapshot's board JSON keeps its exact shape;
+   * the GUI derives its sidebar session tree from this field.
+   */
+  parent?: string;
   archived: boolean;
   frozen?: SnapshotFreeze;
   /** Any of this session's hand-offs / queue items is `priority:"urgent"`. */
@@ -263,6 +269,7 @@ export function buildBoard(
         // clock into the 已归档 section (snapshot.ts also forces busy:false).
         busy: !session.archived && Boolean(session.busy),
         workspace: session.workspace || entry.workspace,
+        ...(session.parent ? { parent: String(session.parent) } : {}),
         archived: Boolean(session.archived),
         ...(frozen ? { frozen } : {}),
         urgent:

@@ -304,6 +304,7 @@ console.log('\n1. locale catalogs + i18n');
     'panel.archived',
     'panel.selectedGone',
     'panel.workspaceGone',
+    'panel.treeToggle',
     'panel.contract.mission',
     'decision.head',
     'decision.noSession',
@@ -862,11 +863,28 @@ const NARROW = { sessionId: 'ses_alpha', placement: 'side', width: 600, height: 
     json(sidebar?.keys)
   );
   expect(
-    'sidebar keys: workspace headers, active sessions, archived fold, orphan headings/rows',
+    'sidebar keys: workspace headers, active tree roots (children collapsed), archived fold, orphan headings/rows',
     sidebar &&
-      ['workspace:/data/project/alpha', 'session:ses_alpha', 'session:ses_beta', 'session:ses_child', 'archived-toggle:/data/project/alpha', 'workspace:/data/project/beta', 'session:ses_gamma', 'session:ses_quiet', 'orphan:locks-head', 'orphan-lock:file:orphan.txt', 'orphan:handoffs-head', 'orphan-handoff:b_orphan'].every(key => sidebar.keys.includes(key)) &&
+      ['workspace:/data/project/alpha', 'session:ses_alpha', 'session:ses_beta', 'archived-toggle:/data/project/alpha', 'workspace:/data/project/beta', 'session:ses_gamma', 'session:ses_quiet', 'orphan:locks-head', 'orphan-lock:file:orphan.txt', 'orphan:handoffs-head', 'orphan-handoff:b_orphan'].every(key => sidebar.keys.includes(key)) &&
+      !sidebar.keys.includes('session:ses_child') &&
       !sidebar.keys.includes('session:ses_arch'),
     json(sidebar?.keys)
+  );
+  const alphaRow = findNode(root, node => node.props?.key === 'session-row:ses_alpha');
+  const alphaToggle = findNode(alphaRow, node => node.props?.key === 'session-tree-toggle');
+  expect(
+    'parent session row shows a fold toggle (`▸ 1`) with descendants help; child stays hidden by default',
+    alphaRow &&
+      alphaRow.props.pl === 4 &&
+      alphaToggle &&
+      alphaToggle.props.role === 'button' &&
+      alphaToggle.props.cursor === 'pointer' &&
+      alphaToggle.props.hover === 'surface-hover' &&
+      collectText(alphaToggle) === '▸ 1' &&
+      alphaToggle.props.help === 'child sessions (1) · click to fold or expand' &&
+      findNode(root, node => node.props?.key === 'session-row:ses_child') === undefined &&
+      findNode(root, node => node.props?.key === 'session-tree-spacer') !== undefined,
+    json({ text: collectText(alphaToggle), help: alphaToggle?.props?.help, pl: alphaRow?.props?.pl })
   );
   expect(
     'workspace labels and counts: alpha (3 sessions · 1 lease · 3 hand-offs · 1 archived), beta',
@@ -877,7 +895,7 @@ const NARROW = { sessionId: 'ses_alpha', placement: 'side', width: 600, height: 
       text.includes('2 sessions · 2 leases · 1 hand-offs · 0 archived'),
     sidebar?.keys.join(', ')
   );
-  const rowTerms = ['Alpha 主线', 'Beta 协作', '子会话', 'explore', '🔒1', '⏳1', '‹2›', '⇢1', '◇', 'ses_alpha', 'this session'];
+  const rowTerms = ['Alpha 主线', 'Beta 协作', '🔒1', '⏳1', '‹2›', '⇢1', '◇', 'ses_alpha', 'this session'];
   expect(
     'session rows carry title, agent, badges, short sid and contract badge',
     rowTerms.every(term => text.includes(term)),
@@ -1161,6 +1179,530 @@ const NARROW = { sessionId: 'ses_alpha', placement: 'side', width: 600, height: 
   expect(
     'truncated decision scan appends `(scanned 3/5 keys)`',
     truncHead.includes('Decisions waiting: 2 (⚠1) (scanned 3/5 keys)')
+  );
+}
+
+/* ------------------------------------------- 3b. sidebar session tree (parent) */
+
+console.log('\n3b. sidebar session tree (parent nesting / default fold / auto-reveal)');
+
+function treeSnapshot() {
+  return {
+    at: NOW,
+    reachable: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root 主线', agent: 'build', busy: false, workspace: '/data/project/tree' },
+      {
+        sid: 'ses_child',
+        title: 'Child 会话',
+        agent: 'explore',
+        busy: true,
+        workspace: '/data/project/tree',
+        parent: 'ses_root'
+      },
+      {
+        sid: 'ses_grand',
+        title: 'Grand 子会话',
+        agent: 'explore',
+        busy: false,
+        workspace: '/data/project/tree',
+        parent: 'ses_child'
+      },
+      {
+        sid: 'ses_sibling',
+        title: 'Sibling 会话',
+        agent: 'explore',
+        busy: false,
+        workspace: '/data/project/tree',
+        parent: 'ses_root'
+      },
+      { sid: 'ses_zz', title: 'Other root', agent: 'build', busy: false, workspace: '/data/project/tree' }
+    ],
+    locks: [],
+    handoffs: [],
+    queue: []
+  };
+}
+const TREE_PROPS = { sessionId: '', placement: 'side', width: 900, height: 720 };
+const sidebarOf = eachCalls =>
+  eachCalls.find(call => call.keys.some(key => String(key).startsWith('workspace:')));
+const sessionKeysOf = sidebar => sidebar.keys.filter(key => String(key).startsWith('session:'));
+const rowOf = (root, sid) => findNode(root, node => node.props?.key === `session-row:${sid}`);
+const toggleOf = (root, sid) => {
+  const row = rowOf(root, sid);
+  return row ? findNode(row, node => node.props?.key === 'session-tree-toggle') : undefined;
+};
+
+{
+  const env = makePanelEnv({ snapshot: treeSnapshot(), session: null });
+  const first = renderEnv(env, TREE_PROPS);
+  const sidebar = sidebarOf(first.eachCalls);
+  const order = sessionKeysOf(sidebar);
+  expect(
+    'A1 default collapsed: only tree roots render (sid order), child sessions hidden',
+    json(order) === json(['session:ses_root', 'session:ses_zz']) &&
+      !sidebar.keys.includes('session:ses_child'),
+    json(order)
+  );
+  const rootRow = rowOf(first.root, 'ses_root');
+  const rootToggle = toggleOf(first.root, 'ses_root');
+  const zzRow = rowOf(first.root, 'ses_zz');
+  expect(
+    'A1 parent row: `▸ 3` toggle (all descendants) + base indent; leaf row has a spacer and no toggle',
+    rootRow?.props?.pl === 4 &&
+      collectText(rootToggle) === '▸ 3' &&
+      rootToggle?.props?.help === 'child sessions (3) · click to fold or expand' &&
+      rootToggle?.props?.minW === 28 &&
+      rootToggle?.props?.w === undefined &&
+      zzRow?.props?.pl === 4 &&
+      toggleOf(first.root, 'ses_zz') === undefined &&
+      findNode(zzRow, node => node.props?.key === 'session-tree-spacer') !== undefined,
+    json({ toggle: collectText(rootToggle), pl: rootRow?.props?.pl, zzPl: zzRow?.props?.pl, minW: rootToggle?.props?.minW })
+  );
+  press(rootToggle);
+  expect(
+    'A2 pressing the parent toggle expands without selecting the row',
+    env.state.isExpanded('tree:ses_root') === true && env.state.selected === null,
+    json({ selected: env.state.selected, expanded: env.state.isExpanded('tree:ses_root') })
+  );
+  const second = renderEnv(env, TREE_PROPS);
+  const secondSidebar = sidebarOf(second.eachCalls);
+  expect(
+    'A1 expanded root: children ordered busy-first then sid, both indent one level; grandchildren stay collapsed',
+    json(sessionKeysOf(secondSidebar)) ===
+      json(['session:ses_root', 'session:ses_child', 'session:ses_sibling', 'session:ses_zz']) &&
+      rowOf(second.root, 'ses_root').props.pl === 4 &&
+      rowOf(second.root, 'ses_child').props.pl === 18 &&
+      rowOf(second.root, 'ses_sibling').props.pl === 18 &&
+      rowOf(second.root, 'ses_zz').props.pl === 4 &&
+      collectText(toggleOf(second.root, 'ses_child')) === '▸ 1' &&
+      toggleOf(second.root, 'ses_sibling') === undefined &&
+      collectText(toggleOf(second.root, 'ses_root')) === '▾ 3' &&
+      !secondSidebar.keys.includes('session:ses_grand'),
+    json(sessionKeysOf(secondSidebar))
+  );
+  press(toggleOf(second.root, 'ses_child'));
+  expect(
+    'A2 expanding the child reveals the grandchild without selecting anything',
+    env.state.isExpanded('tree:ses_child') === true && env.state.selected === null
+  );
+  const third = renderEnv(env, TREE_PROPS);
+  const thirdSidebar = sidebarOf(third.eachCalls);
+  expect(
+    'A1 multi-level: grandchild follows its parent at depth 2 with a spacer (no toggle)',
+    json(sessionKeysOf(thirdSidebar)) ===
+      json(['session:ses_root', 'session:ses_child', 'session:ses_grand', 'session:ses_sibling', 'session:ses_zz']) &&
+      rowOf(third.root, 'ses_grand').props.pl === 32 &&
+      toggleOf(third.root, 'ses_grand') === undefined &&
+      collectText(toggleOf(third.root, 'ses_child')) === '▾ 1',
+    json(sessionKeysOf(thirdSidebar))
+  );
+  press(rowOf(third.root, 'ses_root'));
+  expect('A2 clicking the row itself still selects it', env.state.selected === 'ses_root');
+  const beforeCollapse = renderEnv(env, TREE_PROPS);
+  press(toggleOf(beforeCollapse.root, 'ses_root'));
+  const collapsed = renderEnv(env, TREE_PROPS);
+  const collapsedSidebar = sidebarOf(collapsed.eachCalls);
+  expect(
+    'A2 collapsing the parent hides every descendant again and keeps the selection',
+    env.state.isExpanded('tree:ses_root') === false &&
+      env.state.selected === 'ses_root' &&
+      json(sessionKeysOf(collapsedSidebar)) === json(['session:ses_root', 'session:ses_zz']) &&
+      collectText(toggleOf(collapsed.root, 'ses_root')) === '▸ 3',
+    json(sessionKeysOf(collapsedSidebar))
+  );
+}
+
+{
+  const env = makePanelEnv({ snapshot: treeSnapshot(), session: null });
+  renderEnv(env, TREE_PROPS);
+  press(toggleOf(renderEnv(env, TREE_PROPS).root, 'ses_root'));
+  const expanded = renderEnv(env, TREE_PROPS);
+  const baseline = sidebarOf(expanded.eachCalls);
+  press(toggleOf(expanded.root, 'ses_child'));
+  const deep = renderEnv(env, TREE_PROPS);
+  const deepSidebar = sidebarOf(deep.eachCalls);
+  const changed = deepSidebar.keys
+    .map((key, index) => ({ key, index }))
+    .filter(
+      entry =>
+        baseline.keys.includes(entry.key) &&
+        baseline.versions[baseline.keys.indexOf(entry.key)] !== deepSidebar.versions[entry.index]
+    );
+  expect(
+    'R5 expanding one node changes only that node row version and adds its child key',
+    json(changed.map(entry => entry.key)) === json(['session:ses_child']) &&
+      json(baseline.keys.filter(key => !deepSidebar.keys.includes(key))) === json([]) &&
+      json(deepSidebar.keys.filter(key => !baseline.keys.includes(key))) === json(['session:ses_grand']),
+    json({
+      changed: changed.map(entry => entry.key),
+      added: deepSidebar.keys.filter(key => !baseline.keys.includes(key))
+    })
+  );
+  env.store.set({ data: clone(treeSnapshot()), at: NOW + 2000 });
+  const polled = renderEnv(env, TREE_PROPS);
+  const polledSidebar = sidebarOf(polled.eachCalls);
+  expect(
+    'A2/R5 a 2 s poll keeps both folds and keeps every sidebar key/version stable (fresh objects)',
+    env.state.isExpanded('tree:ses_root') === true &&
+      env.state.isExpanded('tree:ses_child') === true &&
+      json(polledSidebar.keys) === json(deepSidebar.keys) &&
+      json(polledSidebar.versions) === json(deepSidebar.versions),
+    `${polledSidebar.keys.length} keys`
+  );
+  const renamed = treeSnapshot();
+  renamed.sessions.find(session => session.sid === 'ses_grand').title = 'Grand 改名';
+  env.store.set({ data: renamed, at: NOW + 3000 });
+  const afterRename = renderEnv(env, TREE_PROPS);
+  const renamedSidebar = sidebarOf(afterRename.eachCalls);
+  const changedIndexes = polledSidebar.keys
+    .map((key, index) => (polledSidebar.versions[index] === renamedSidebar.versions[index] ? -1 : index))
+    .filter(index => index >= 0);
+  expect(
+    'R5 changing a nested session title rebuilds only that nested row (parent/child rows untouched)',
+    json(renamedSidebar.keys) === json(polledSidebar.keys) &&
+      json(changedIndexes) === json([polledSidebar.keys.indexOf('session:ses_grand')]),
+    json(renamedSidebar.keys.filter((key, index) => changedIndexes.includes(index)))
+  );
+}
+
+{
+  const env = makePanelEnv({ snapshot: treeSnapshot(), session: null });
+  const currentChild = { ...TREE_PROPS, sessionId: 'ses_child' };
+  const first = renderEnv(env, currentChild);
+  const firstSidebar = sidebarOf(first.eachCalls);
+  expect(
+    'A2/Q2 routed child auto-reveals its ancestor chain on first render',
+    env.state.isExpanded('tree:ses_root') === true &&
+      firstSidebar.keys.includes('session:ses_root') &&
+      firstSidebar.keys.includes('session:ses_child') &&
+      firstSidebar.keys.includes('session:ses_sibling') &&
+      !firstSidebar.keys.includes('session:ses_grand'),
+    json(sessionKeysOf(firstSidebar))
+  );
+  press(toggleOf(first.root, 'ses_root'));
+  env.store.set({ data: clone(treeSnapshot()), at: NOW + 2000 });
+  const polled = renderEnv(env, currentChild);
+  const polledSidebar = sidebarOf(polled.eachCalls);
+  expect(
+    'A2/Q2 a user-collapsed ancestor stays collapsed across a poll with the same routed session',
+    env.state.isExpanded('tree:ses_root') === false &&
+      !polledSidebar.keys.includes('session:ses_child') &&
+      collectText(toggleOf(polled.root, 'ses_root')) === '▸ 3',
+    json(sessionKeysOf(polledSidebar))
+  );
+  const currentGrand = { ...TREE_PROPS, sessionId: 'ses_grand' };
+  const switched = renderEnv(env, currentGrand);
+  const switchedSidebar = sidebarOf(switched.eachCalls);
+  expect(
+    'A2/Q2 changing the routed session re-reveals the new target ancestor chain (grandchild visible)',
+    env.state.isExpanded('tree:ses_root') === true &&
+      env.state.isExpanded('tree:ses_child') === true &&
+      switchedSidebar.keys.includes('session:ses_grand') &&
+      rowOf(switched.root, 'ses_grand').props.pl === 32,
+    json(sessionKeysOf(switchedSidebar))
+  );
+
+  const selEnv = makePanelEnv({ snapshot: treeSnapshot(), session: null });
+  const initial = renderEnv(selEnv, TREE_PROPS);
+  expect(
+    'baseline before selecting a grandchild: children stay hidden',
+    !sidebarOf(initial.eachCalls).keys.includes('session:ses_child')
+  );
+  selEnv.state.select('ses_grand');
+  const selected = renderEnv(selEnv, TREE_PROPS);
+  const selectedSidebar = sidebarOf(selected.eachCalls);
+  expect(
+    'A2/Q2 selecting a grandchild auto-expands both ancestors and marks it selected',
+    selEnv.state.isExpanded('tree:ses_root') === true &&
+      selEnv.state.isExpanded('tree:ses_child') === true &&
+      selectedSidebar.keys.includes('session:ses_grand') &&
+      rowOf(selected.root, 'ses_grand').props.selected === true,
+    json(sessionKeysOf(selectedSidebar))
+  );
+  press(toggleOf(selected.root, 'ses_root'));
+  selEnv.store.set({ data: clone(treeSnapshot()), at: NOW + 2000 });
+  const stillSelected = renderEnv(selEnv, TREE_PROPS);
+  const stillSidebar = sidebarOf(stillSelected.eachCalls);
+  expect(
+    'A2 collapsing a selected child ancestor hides its row without clearing selection or crashing the detail pane',
+    selEnv.state.selected === 'ses_grand' &&
+      !stillSidebar.keys.includes('session:ses_grand') &&
+      collectText(findNode(stillSelected.root, node => node.props?.key === 'detail')).includes('Grand 子会话'),
+    json({ selected: selEnv.state.selected, keys: sessionKeysOf(stillSidebar) })
+  );
+  selEnv.state.select('ses_sibling');
+  const switchedSel = renderEnv(selEnv, TREE_PROPS);
+  const switchedSelSidebar = sidebarOf(switchedSel.eachCalls);
+  expect(
+    'A2/Q2 changing the selection re-reveals ancestors for the new target',
+    selEnv.state.isExpanded('tree:ses_root') === true &&
+      switchedSelSidebar.keys.includes('session:ses_sibling') &&
+      rowOf(switchedSel.root, 'ses_sibling').props.selected === true,
+    json(sessionKeysOf(switchedSelSidebar))
+  );
+}
+
+{
+  // Regression: an empty/partial first snapshot must not lock the reveal
+  // signature; the later snapshot with root+child auto-expands ancestors.
+  const empty = treeSnapshot();
+  empty.sessions = [];
+  const env = makePanelEnv({ snapshot: empty, session: null });
+  const currentChild = { ...TREE_PROPS, sessionId: 'ses_child' };
+  const first = renderEnv(env, currentChild);
+  expect(
+    'A2/Q2 regression: empty first snapshot renders no session rows and does not lock the reveal signature',
+    collectText(first.root).includes('No collaboration activity.') &&
+      (!sidebarOf(first.eachCalls) || !sidebarOf(first.eachCalls).keys.includes('session:ses_child')),
+    json({ revealKey: env.state.revealKey, text: collectText(first.root).slice(0, 120) })
+  );
+  env.store.set({ data: treeSnapshot(), at: NOW + 2000 });
+  const second = renderEnv(env, currentChild);
+  const secondSidebar = sidebarOf(second.eachCalls);
+  expect(
+    'A2/Q2 regression: a later snapshot resolving the routed child auto-expands its ancestors',
+    env.state.isExpanded('tree:ses_root') === true &&
+      secondSidebar.keys.includes('session:ses_root') &&
+      secondSidebar.keys.includes('session:ses_child') &&
+      rowOf(second.root, 'ses_child').props.pl === 18,
+    json(sessionKeysOf(secondSidebar))
+  );
+}
+
+{
+  // Regression: target first appears as a root (no parent), later poll adds
+  // its parent → ancestor chain changes and reveals; manual collapse stays.
+  const orphanChild = () => ({
+    at: NOW,
+    reachable: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_child', title: 'Child 会话', agent: 'explore', busy: true, workspace: '/data/project/tree' }
+    ],
+    locks: [],
+    handoffs: [],
+    queue: []
+  });
+  const env = makePanelEnv({ snapshot: orphanChild(), session: null });
+  const currentChild = { ...TREE_PROPS, sessionId: 'ses_child' };
+  const first = renderEnv(env, currentChild);
+  const firstSidebar = sidebarOf(first.eachCalls);
+  expect(
+    'A2/Q2 regression: child first seen as a root is visible without any expanded ancestor',
+    json(sessionKeysOf(firstSidebar)) === json(['session:ses_child']) &&
+      env.state.isExpanded('tree:ses_root') === false &&
+      toggleOf(first.root, 'ses_child') === undefined,
+    json(sessionKeysOf(firstSidebar))
+  );
+  env.store.set({ data: treeSnapshot(), at: NOW + 2000 });
+  const second = renderEnv(env, currentChild);
+  const secondSidebar = sidebarOf(second.eachCalls);
+  expect(
+    'A2/Q2 regression: a parent appearing on a later poll changes the chain and auto-expands it',
+    env.state.isExpanded('tree:ses_root') === true &&
+      secondSidebar.keys.includes('session:ses_root') &&
+      secondSidebar.keys.includes('session:ses_child') &&
+      rowOf(second.root, 'ses_child').props.pl === 18 &&
+      collectText(toggleOf(second.root, 'ses_root')) === '▾ 3',
+    json(sessionKeysOf(secondSidebar))
+  );
+  press(toggleOf(second.root, 'ses_root'));
+  env.store.set({ data: clone(treeSnapshot()), at: NOW + 4000 });
+  const third = renderEnv(env, currentChild);
+  const thirdSidebar = sidebarOf(third.eachCalls);
+  expect(
+    'A2/Q2 regression: after the chain-based reveal, manual collapse still survives identical polls',
+    env.state.isExpanded('tree:ses_root') === false &&
+      !thirdSidebar.keys.includes('session:ses_child') &&
+      collectText(toggleOf(third.root, 'ses_root')) === '▸ 3',
+    json(sessionKeysOf(thirdSidebar))
+  );
+}
+
+{
+  const edgeSnapshot = () => ({
+    at: NOW,
+    reachable: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Edge root', agent: 'build', busy: false, workspace: '/data/project/edge' },
+      {
+        sid: 'ses_ghost',
+        title: 'Missing parent',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        parent: 'ses_nope'
+      },
+      {
+        sid: 'ses_cross',
+        title: 'Cross parent',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        parent: 'ses_other_root'
+      },
+      {
+        sid: 'ses_self',
+        title: 'Self loop',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        parent: 'ses_self'
+      },
+      {
+        sid: 'ses_cyc1',
+        title: 'Cycle one',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        parent: 'ses_cyc2'
+      },
+      {
+        sid: 'ses_cyc2',
+        title: 'Cycle two',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        parent: 'ses_cyc1'
+      },
+      {
+        sid: 'ses_arch_child',
+        title: 'Child of archived',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        parent: 'ses_arch_parent'
+      },
+      {
+        sid: 'ses_arch_parent',
+        title: 'Archived parent',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/edge',
+        archived: true
+      },
+      {
+        sid: 'ses_other_root',
+        title: 'Other workspace root',
+        agent: 'build',
+        busy: false,
+        workspace: '/data/project/other'
+      }
+    ],
+    locks: [],
+    handoffs: [],
+    queue: []
+  });
+  const env = makePanelEnv({ snapshot: edgeSnapshot(), session: null });
+  const rendered = renderEnv(env, TREE_PROPS);
+  const sidebar = sidebarOf(rendered.eachCalls);
+  const keys = sidebar.keys;
+  expect(
+    'A3/R4 missing / cross-workspace / archived / self parents fall back to roots (no drop, no cross-workspace nesting)',
+    [
+      'session:ses_root',
+      'session:ses_ghost',
+      'session:ses_cross',
+      'session:ses_self',
+      'session:ses_arch_child',
+      'session:ses_other_root'
+    ].every(key => keys.includes(key)) &&
+      !keys.includes('session:ses_arch_parent') &&
+      keys.includes('session:ses_cyc1') !== keys.includes('session:ses_cyc2') &&
+      new Set(keys.map(String)).size === keys.length &&
+      keys.indexOf('workspace:/data/project/edge') < keys.indexOf('workspace:/data/project/other'),
+    json(keys)
+  );
+  const cycRootSid = toggleOf(rendered.root, 'ses_cyc1') ? 'ses_cyc1' : 'ses_cyc2';
+  const cycChildSid = cycRootSid === 'ses_cyc1' ? 'ses_cyc2' : 'ses_cyc1';
+  const cycToggle = toggleOf(rendered.root, cycRootSid);
+  expect(
+    'A3 two-node cycle becomes one root with the other member as its single child',
+    Boolean(cycToggle) && collectText(cycToggle) === '▸ 1' && rowOf(rendered.root, cycRootSid) !== undefined,
+    json({ cycRootSid, toggle: collectText(cycToggle) })
+  );
+  press(cycToggle);
+  const expanded = renderEnv(env, TREE_PROPS);
+  const expandedSidebar = sidebarOf(expanded.eachCalls);
+  expect(
+    'A3 expanding a cycle node shows the other member once (no loop); all active sessions render exactly once',
+    expandedSidebar.keys.includes(`session:${cycChildSid}`) &&
+      new Set(expandedSidebar.keys.map(String)).size === expandedSidebar.keys.length &&
+      sessionKeysOf(expandedSidebar).length === 8,
+    json(sessionKeysOf(expandedSidebar))
+  );
+  const tree = panelModule.buildSessionTree([
+    { sid: 'p', busy: false, parent: undefined },
+    { sid: 'c', busy: true, parent: 'p' },
+    { sid: 'g', busy: false, parent: 'c' },
+    { sid: 's', busy: false, parent: 'p' },
+    { sid: 'a', busy: false, parent: 'b' },
+    { sid: 'b', busy: false, parent: 'a' }
+  ]);
+  const flat = [];
+  const visit = (nodes, depth) => {
+    for (const node of nodes) {
+      flat.push({ sid: node.sid, depth });
+      visit(node.children, depth + 1);
+    }
+  };
+  visit(tree, 0);
+  expect(
+    'R1/R3 buildSessionTree: deterministic pre-order, busy-first siblings, recursive descendant counts, cycle fallback',
+    json(tree.map(node => node.sid)) === json(['p', 'a']) &&
+      json(flat) ===
+        json([
+          { sid: 'p', depth: 0 },
+          { sid: 'c', depth: 1 },
+          { sid: 'g', depth: 2 },
+          { sid: 's', depth: 1 },
+          { sid: 'a', depth: 0 },
+          { sid: 'b', depth: 1 }
+        ]) &&
+      tree[0].descendants === 3 &&
+      tree[0].children[0].descendants === 1 &&
+      tree[1].children[0].children.length === 0,
+    json({ flat, descendants: tree[0]?.descendants })
+  );
+  const triple = panelModule.buildSessionTree([
+    { sid: 'x1', busy: false, parent: 'x2' },
+    { sid: 'x2', busy: false, parent: 'x3' },
+    { sid: 'x3', busy: false, parent: 'x1' }
+  ]);
+  const tripleFlat = [];
+  const visitTriple = nodes => {
+    for (const node of nodes) {
+      tripleFlat.push(node.sid);
+      visitTriple(node.children);
+    }
+  };
+  visitTriple(triple);
+  expect(
+    'R1 three-node cycle: one deterministic root chain, every session once, no infinite loop',
+    json(tripleFlat) === json(['x1', 'x3', 'x2']) &&
+      triple.length === 1 &&
+      triple[0].descendants === 2,
+    json({ roots: triple.map(node => node.sid), flat: tripleFlat, descendants: triple[0]?.descendants })
+  );
+  press(findNode(rendered.root, node => node.props?.key === 'arch-toggle-row:/data/project/edge'));
+  const archived = renderEnv(env, TREE_PROPS);
+  const archivedSidebar = sidebarOf(archived.eachCalls);
+  expect(
+    'A4 archived sessions stay in the flat archived fold (not nested in the tree)',
+    archivedSidebar.keys.includes('session:ses_arch_parent') &&
+      rowOf(archived.root, 'ses_arch_parent').props.pl === 4 &&
+      toggleOf(archived.root, 'ses_arch_parent') === undefined,
+    json(sessionKeysOf(archivedSidebar))
+  );
+  const zhEnv = makePanelEnv({ snapshot: treeSnapshot(), session: null, locale: 'zh' });
+  const zhToggle = toggleOf(renderEnv(zhEnv, TREE_PROPS).root, 'ses_root');
+  expect(
+    'R6 zh locale renders the tree toggle help from the catalog',
+    zhToggle?.props?.help === '子会话（3）· 点击折叠或展开' && collectText(zhToggle) === '▸ 3',
+    json({ help: zhToggle?.props?.help, text: collectText(zhToggle) })
   );
 }
 

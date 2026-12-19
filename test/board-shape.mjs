@@ -289,6 +289,17 @@ expect(
     child: precedenceBySid.get('ses_c').frozen
   })
 );
+expect(
+  'BD parent is passed through only when present (absent parent keeps the old board JSON shape)',
+  precedenceBySid.get('ses_c').parent === 'ses_p' &&
+    !Object.prototype.hasOwnProperty.call(precedenceBySid.get('ses_p'), 'parent') &&
+    !Object.prototype.hasOwnProperty.call(oldSession, 'parent'),
+  JSON.stringify({
+    child: precedenceBySid.get('ses_c').parent,
+    parentHasKey: Object.prototype.hasOwnProperty.call(precedenceBySid.get('ses_p'), 'parent'),
+    oldHasKey: Object.prototype.hasOwnProperty.call(oldSession, 'parent')
+  })
+);
 
 /* ------------------------------------- 7. boardOrphans (0.6.1, R2): pure cases */
 

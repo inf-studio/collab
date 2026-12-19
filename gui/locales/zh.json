@@ -19,6 +19,7 @@
   "panel.sessions.other": "{{count}} 个会话",
   "panel.workspaceCounts": "{{sessions}} 会话 · {{locks}} 锁 · {{handoffs}} 交接 · {{archived}} 已归档",
   "panel.archived": "已归档 {{count}}",
+  "panel.treeToggle": "子会话（{{count}}）· 点击折叠或展开",
   "panel.badgeHeld": "持有的锁",
   "panel.badgeWaiting": "排队的锁",
   "panel.badgeHandoffs": "未闭环交接",

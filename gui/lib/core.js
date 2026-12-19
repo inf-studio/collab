@@ -184,6 +184,7 @@ function buildBoard(snapshot, freezes = [], now = Date.now(), me) {
 				agent: session.agent,
 				busy: !session.archived && Boolean(session.busy),
 				workspace: session.workspace || entry.workspace,
+				...session.parent ? { parent: String(session.parent) } : {},
 				archived: Boolean(session.archived),
 				...frozen ? { frozen } : {},
 				urgent: myHandoffs.some((handoff) => handoff.priority === "urgent") || myQueue.some((item) => item.priority === "urgent"),

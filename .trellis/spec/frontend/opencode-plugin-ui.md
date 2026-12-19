@@ -412,6 +412,33 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 - 测试要点：三种徽标优先级各一例 + 无契约不显示；断言行体只有两个子元素（徽标不新增行）；`639px` 单栏仍有徽标；
   详情子元素类名数组逐字比对；TUI 宽 34 的摘要行以 `…` 结尾且下一行不是续行。
 
+### 2.15 侧栏会话树（按 parent 嵌套）
+
+- **派生边界**：`src/core/board.ts` 的 `BoardSession` 增加可选 `parent?: string`，仅在快照 `session.parent` 非空时透传
+  `String(parent)`；缺失时**不写该键**（旧 board JSON 形状逐字节不变）。GUI 不读原始 snapshot 重建父子关系，树构建基于
+  `group.sessions`。`collab.state` RPC 契约不变；TUI 与关系图不改。
+- **树规则（per workspace active）**：仅当 `parent` 也属于同组 active 会话且 `parent !== sid` 才建边；父缺失 / 已归档 /
+  跨工作区 / 自指回退为根（不跨工作区嵌套）。roots 与 children 排序 `busy desc → sid.localeCompare`（与 board 一致）；
+  DFS pre-order 每个会话恰好一次；真实根遍历后仍未访问的节点（自环 / 双节点 / 多节点环）按同序补为根，禁止死循环 / 丢行；
+  `descendants` 递归计数全部后代用于折叠数量。
+- **默认折叠 + 自动展开**：折叠状态复用 `state.expanded`，key `tree:${sid}`（归档折叠是 `archived:${workspace}`，不冲突）。
+  父行渲染 `▸ N`（折叠）/ `▾ N`（展开）；toggle 是行内 `role:'button'` 盒子（key `session-tree-toggle`，
+  `onPress` 只 `toggleExpanded`，不选中行；不要嵌进 title/sid 盒子；用 `minW` 而非固定 `w`，不截断 3 位数后代），
+  无子会话留等宽 spacer 保持对齐；行 `pl: 4 + depth*14`, `pr: 4`。`syncTreeReveal(board, current)` 在 `renderPanel` 构建 board 后、
+  sidebar 渲染前调用：reveal 签名必须包含 **路由/选择目标及其在 board 中解析出的祖先链**（目标不存在/为空快照记为未解析，
+  **不得提前 stamp 错误签名**；后续快照目标出现或父会话后来出现导致链变化 → 重新展开一次）。链变化时把祖先链加入 `expanded`，
+  **不 `emit`**；链不变时直接返回（用户手动收起跨 2 s 轮询保持收起，直到下次选择/路由变化或链变化才按新目标重新展开）。
+  隐藏选中行不清 `selected`，详情仍按 `findSession` 展示。
+- **稳定行**：会话行 key 恒为 `session:${sid}`；version 必须含 `depth / hasChildren / expanded / descendants` 与 locale
+  （展开/收起只重建该父行 + 增删子行；未变化行 key/version 不变）；隐藏的子行不进 `ui.each`。归档组仍保持 `archived`
+  折叠段内平铺（不在树里嵌套）；`group.counts` 仍统计全部 active 会话不受折叠影响。
+- **i18n**：新增 `panel.treeToggle`（带 `{{count}}`；en `child sessions ({{count}}) · click to fold or expand` /
+  zh `子会话（{{count}}）· 点击折叠或展开`），en/zh 各 109 key 且集合相等；`▸/▾` 不翻译。
+- **测试要点**（`test/gui-psycho-panel.mjs` 3b 段、`test/board-shape.mjs`）：默认折叠只显示根；展开后顺序/后代数/逐级缩进；
+  toggle 不误触选中、行点击仍选中；2 s 轮询保留折叠且 key/version 稳定；current/selected 祖先链自动展开、手动收起保持、
+  切换重展；空首次快照后再到目标、以及父会话后到（root→child）都会重新展开；parent 缺失/归档/跨工作区/自环/双/三环不丢行
+  不循环且 key 唯一；归档组平铺不变；中英 locale key 集合相等。
+
 ## 3. 只读是硬约束
 
 状态面板/计数条/侧栏**不得**出现写动作（释放锁、归档、改权限）。点击只允许
