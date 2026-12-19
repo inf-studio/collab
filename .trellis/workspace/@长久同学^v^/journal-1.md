@@ -123,3 +123,21 @@
 - 发布：tag `v0.11.0-rc.3`，CI `50402379936` success；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.3`。
 - 安装：Linux `collab:active:v0.11.0-rc.3`（features 全 true）；mac 2.6.4 rc.3 已装 cache + 配置，**待重启 Desktop**
   复验；通过后发 `0.11.0` 正式版并删旧 GUI。
+
+## 2026-12-19 · 0.11.0 正式版（删除旧 GUI 过渡兼容）
+
+- 真机验收 rc.3 通过（用户确认）→ 发 0.11.0 正式版并删除旧 SolidJS GUI。
+- 清理（提交 `a68b69a`，19 文件）：删除 `src/gui.tsx`、`vite.gui.config.ts`、`test/gui-entry.mjs`、
+  `test/gui-panel.mjs`；`package.json` 版本 `0.11.0`、build 去 `vite.gui.config.ts`、test 去旧两套、
+  devDependencies 去 `@opencode/plugin-legacy`；`pnpm-lock.yaml` 同步；`tsconfig.json` 去 `@opencode/plugin/gui*`
+  paths 与 vite.gui include；`gui/plugin.toml`、`gui/init.js`、`src/constants.ts` 版本 `0.11.0`；
+  `test/snapshot-shape.mjs` 改断言 Psychoscript manifest/入口 + 旧 GUI 产物/源码/测试/依赖已删除；
+  README/docs/collab.md/spec/CHANGELOG 同步（`CHANGELOG [0.11.0] - 2026-12-19`，历史版本保留）；`dist/` 不再生成
+  `gui-experimental.cjs`，`npm pack --dry-run` 21 文件仅含 dist(3)+gui+skills+文档。
+- 独立复核（`trellis-check`）**PASS with nits**（无必改；snapshot-shape 头注释、套件数 21→19 / 文件 22→20、
+  README 工具数二十二→二十九已修）。门禁：`pnpm test` 19 调用套件全绿（gui-psycho 74 / panel 123 / p4 89 /
+  snapshot-shape 69 / tui-render 72 + 其余套件），`pnpm typecheck`、`tsc --noEmit -p gui`、`check-skill`、
+  `git diff --check` 全过；`gui/lib/core.js` md5 未变（`354e70045307b16823fcfb23f44547ca`）。
+- 发布：tag `v0.11.0`，CI `50458090324` success；dist-tags `latest: 0.11.0` / `next: 0.11.0-rc.3`。
+- 安装：Linux `collab:active:v0.11.0`（features 全 true）；mac 2.6.4 CLI 安装并改配置，cache 有
+  `collab@0.11.0`（package/toml/dist 均 0.11.0）。任务归档。

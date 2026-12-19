@@ -136,12 +136,23 @@ Gate：P1 加载失败则停在此处，先修 manifest/exports 再进 P2。
 - [x] 发布 `v0.11.0-rc.3`：提交 `dc102cc`，CI **50402379936 success**；dist-tags `latest: 0.10.0` / `next: 0.11.0-rc.3`；
       Linux 安装并 reload（`collab:active:v0.11.0-rc.3`，`features:{server:true,tui:true,gui:true}`）；mac 2.6.4
       CLI `plugin add` + 配置更新，cache 有 `collab@0.11.0-rc.3`（package 与 `gui/plugin.toml` 均 rc.3），待重启 Desktop。
-- [ ] 用户在 mac/Desktop 2.6.4 重启后真机确认：关系图缩放/拖拽后图形不越界、不出现空框节点、标签与节点框
-      裁切一致，出现「复位视图」按钮可恢复 1×/居中，hover 节点显示完整标题；以及入口/操作/中文文案/滚动稳定。
-- [ ] 用户确认后：删除 `src/gui.tsx`、`vite.gui.config.ts`、旧 GUI 测试（`test/gui-entry.mjs`/
-      `test/gui-panel.mjs` 及不再用的 Solid 依赖清理）、`@opencode/plugin-legacy`/tsconfig paths；更新 spec/README/docs；
-      bump `0.11.0`；门禁 → tag `v0.11.0` → CI → `latest` 切换 → Linux/mac 安装。
-- [ ] 归档任务，写 journal（rc.1 已记录；正式版/清理后再补）。
+- [x] 用户在 mac/Desktop 2.6.4 重启后真机确认通过（用户选择「验收通过 → 发 0.11.0 正式版」）：
+      关系图缩放/拖拽后图形不越界、不出现空框节点、标签与节点框裁切一致，「复位视图」可恢复 1×/居中，
+      hover 完整标题；以及入口/操作/中文文案/滚动稳定。
+- [x] 0.11.0 正式版清理与发布（提交 `a68b69a`，tag `v0.11.0`）：删除 `src/gui.tsx`、`vite.gui.config.ts`、
+      `test/gui-entry.mjs`、`test/gui-panel.mjs`、`@opencode/plugin-legacy` devDependency 与 tsconfig paths；
+      `package.json` build/test 去掉旧 GUI，锁文件同步；版本 4 处 bump `0.11.0`（package/toml/init/constants）；
+      `test/snapshot-shape.mjs` 改为 Psychoscript manifest/入口 + 旧 GUI 已删除断言；README/docs/spec/CHANGELOG
+      更新（`[0.11.0]` 正式版段，历史版本记录保留）；`dist/` 不再生成 `gui-experimental.cjs`，`npm pack --dry-run`
+      21 个文件仅含 `dist`+`gui`+`skills`+文档。
+      独立复核（`trellis-check`）**PASS with nits**（无必改；注释/套件计数/README 工具数已修）。门禁：`pnpm test`
+      19 调用套件全绿（gui-psycho 74 / panel 123 / p4 89 / snapshot-shape 69 / tui-render 72 + 其余套件），
+      `pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、`git diff --check` 全过；
+      `gui/lib/core.js` md5 未变（`354e70045307b16823fcfb23f44547ca`）。
+      发布：CI **50458090324 success**；dist-tags `latest: 0.11.0`（`next: 0.11.0-rc.3`）；Linux 安装并 reload
+      （`collab:active:v0.11.0`，`features:{server:true,tui:true,gui:true}`）；mac 2.6.4 CLI `plugin add` +
+      配置更新，cache 有 `collab@0.11.0`（package、`gui/plugin.toml` 与 dist 均为 0.11.0）。
+- [x] 归档任务，写 journal。
 
 ## 回滚点
 
