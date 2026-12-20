@@ -690,7 +690,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
         calls.toasts.every(
           toast =>
             toast.title === 'Collab GUI loaded' &&
-            /plugin v0\.11\.2-rc\.2 ·/.test(toast.description) &&
+            /plugin v0\.11\.2 ·/.test(toast.description) &&
             /id=collab/.test(toast.description) &&
             /panel=collab:main/.test(toast.description) &&
             /app=2\.6\.4\(linux\)/.test(toast.description) &&
@@ -706,7 +706,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
   {
     const store = createFakeStore({ loading: false, error: 'server busy', data: undefined, at: 0 });
     const ctx = createFakeCtx({ session, list: [session], services });
-    const node = entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store, t: i18n.t, version: '0.11.2-rc.2', panelId: 'main' });
+    const node = entriesModule.headerCountsNode(createFakeView(), { sessionId: 'ses_alpha' }, { ctx: ctx.ctx, store, t: i18n.t, version: '0.11.2', panelId: 'main' });
     calls.openPanel.length = 0;
     press(node);
     expect(
@@ -748,7 +748,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     const withPending = entriesModule.headerCountsNode(
       createFakeView(),
       { sessionId: 'ses_alpha' },
-      { ctx: pendingCtx.ctx, store, t: i18n.t, version: '0.11.2-rc.2', panelId: 'main' }
+      { ctx: pendingCtx.ctx, store, t: i18n.t, version: '0.11.2', panelId: 'main' }
     );
     expect(
       'header counts show the numeric host queue when the pending API exists',
@@ -771,7 +771,7 @@ console.log('\n2. entry points (init.js setup: panel / command / menu / titlebar
     const emptyNode = entriesModule.headerCountsNode(
       createFakeView(),
       { sessionId: 'ses_alpha' },
-      { ctx: emptyPendingCtx.ctx, store, t: i18n.t, version: '0.11.2-rc.2', panelId: 'main' }
+      { ctx: emptyPendingCtx.ctx, store, t: i18n.t, version: '0.11.2', panelId: 'main' }
     );
     expect(
       'header counts show 0 when the pending list is present but empty',

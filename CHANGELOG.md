@@ -5,6 +5,41 @@
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-20
+
+> **正式版（dist-tag `latest`）**：`0.11.2-rc.2` 真机验收通过后转正。功能包含 `0.11.2-rc.1`（侧栏归档动作 /
+> 受保护预过滤 / 中文入口改名与 `+` 菜单常驻）与 `0.11.2-rc.2`（清空内置保护 + 侧栏保护/解除保护）全部内容。
+> `0.11.1` 的功能与 Psychoscript 格式不变。
+
+### Added
+
+- **侧栏归档动作（`12-20-sidebar-archive-actions`）**：未归属交接行可展开/复制 bid，并做**记录级归档/恢复**
+  （`collab.state.archive {target:bid, handoff:true}` 只写/清 `archivedAt`，不改 `state/claim/receipt` 或会话，幂等；
+  开放列表隐藏后进入默认折叠的「已归档交接」段）。**一键归档已完成子会话**三入口（工作区头 / 侧栏全局 / 父会话动作行）：
+  仅计入 idle、未归档、非当前路由/侧栏选中、无未决交接/锁/queue、非受保护的子会话；确认后逐条归档，失败不中断并汇总 toast，
+  有成功仅刷新一次 store；`actions:false` 隐藏写按钮。
+- **受保护预过滤与保护管理**：快照可选只读 `protected`（protect 名单 + `parent` 祖先链 cycle-safe 派生）与
+  `protectedDirect`（仅 `collab.json` 直接列名）；GUI 候选排除 protected、会话行显示 `[protected]`、单会话归档按钮禁用 +
+  防御性不发 RPC。**清空内置 `BUILTIN_PROTECT`**（原 schema 线/长驻主线不再硬编码保护），保护名单完全由
+  `collab.json` 的 `protect`（+ `options.protect`）与侧栏「保护/解除保护」管理：详情动作行与每行小按钮
+  （`action:protect|unprotect`、`session-protect:<sid>`），未保护→保护、直接列名→解除保护可点、继承/options→禁用并说明；
+  写 `collab.json` 保留其他字段并原子写，继承/options 重叠解除返回可读 `ok:false` 不写；`actions:false` 隐藏全部保护按钮。
+- **RPC / 配置 / 审计**：`collab.state` 新增 `protect`/`unprotect`（输入 `{target, session}`，ActionReceipt，白名单仍无
+  path/command/shell，每次调用写审计；methods 顺序 `snapshot,escalate,freeze,unfreeze,archive,protect,unprotect`）；
+  `src/config.ts` 新增 `readConfigProtect()` / `setDirectProtect(sid, enabled)`（保留未知字段、`tmp+rename` 原子写、幂等、
+  缺文件可创建、坏 JSON/非对象/`protect` 非数组可读拒绝且不覆盖；配置 stamp 纳 `mtimeMs/ctimeMs/size/ino`）。
+- **i18n/测试**：en/zh 各 143 key 且集合相等；`test/handoff-harness.mjs` 920（S109/S110）、`test/snapshot-shape.mjs` 100、
+  `test/board-shape.mjs` 22、`test/readonly-default.mjs` 15、`test/gui-psycho-panel.mjs` 195、`test/gui-psycho-p4.mjs` 156；
+  `gui/lib/core.js` 由 `pnpm build` 确定生成（md5 `212eafb364476cd91c3885a789222350`，parity 通过）。
+
+### Changed
+
+- **中文入口改名 + `+` 菜单常驻**：中文 `panel.open` / `command.open` 改为「协作」（与 `panel.title` 一致；英文保持
+  `Open collab panel`）；`gui/init.js` 的 `session.panel` 菜单项删除 `opened` 回调，`+` 菜单在
+  `closed/listed/selected/visible` 任何状态都提供「协作」，点击打开或聚焦现有面板（不关闭/不新增标签页）。
+- 版本 bump `0.11.2`（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 一致），发布到
+  dist-tag `latest`（`next` 同步 `0.11.2`）；测试硬编码版本与探针 toast 正则同步。`0.11.2-rc.2` / `0.11.2-rc.1` 与更早历史记录保留。
+
 ## [0.11.2-rc.2] - 2026-12-20
 
 > **预发布（dist-tag `next`）**：在 `0.11.2-rc.1` 基础上追加：清空内置保护名单 + 侧栏保护/解除保护

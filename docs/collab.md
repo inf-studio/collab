@@ -1462,7 +1462,7 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 `CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.1 / 0.11.0 记录不变。
 **发布节奏**：先发 `0.11.2-rc.1` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.2`（`latest`）；`0.11.1` 正式版不变。
 
-#### 11.11.14 0.11.2-rc.2：清空内置保护 + 侧栏保护/解除保护（`12-20-sidebar-archive-actions` 第二轮，预发布 dist-tag `next`）
+#### 11.11.14 0.11.2 正式版：清空内置保护 + 侧栏保护/解除保护（`12-20-sidebar-archive-actions` 第二轮）
 
 - **清空内置保护（Q7）**：`src/constants.ts` 的 `BUILTIN_PROTECT` 改为 `[]`（`scripts/collab-triage.mjs` 镜像同步）；
   schema 线 / 长驻主线不再是硬编码保护，保护名单完全由 `collab.json` 的 `protect`（+ `options.protect`）与侧栏
@@ -1503,6 +1503,15 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 `git diff --check` 全过；`gui/lib/core.js` md5 仍为 `212eafb364476cd91c3885a789222350`（parity 通过）；en/zh 各 143 key。
 `CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.2-rc.1 / 0.11.1 / 0.11.0 记录不变。
 **发布节奏**：先发 `0.11.2-rc.2` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.2`（`latest`）；`0.11.1` 正式版不变。
+
+**正式发布（0.11.2，dist-tag `latest`）**：`0.11.2-rc.2` 真机验收通过后版本四处一致 bump 到 `0.11.2`
+（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION`），测试硬编码
+`version: '0.11.2'` 与探针 toast 正则 `/plugin v0\.11\.2 ·/` 同步，发布到 `latest` 并把 `next` 同步到 `0.11.2`。
+发布门禁：`pnpm test` 19 套全绿（`handoff-harness` 920、`snapshot-shape` 100、`readonly-default` 15、
+`gui-psycho-panel` 195、`gui-psycho-p4` 156 等）、`pnpm typecheck`、`npx tsc --noEmit -p gui`、
+`node scripts/check-skill.mjs`、`git diff --check` 全过；`gui/lib/core.js` 未手改，md5 仍为
+`212eafb364476cd91c3885a789222350`（parity 通过）；en/zh 各 143 key 且集合相等。
+`CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.2-rc.2 / 0.11.2-rc.1 / 0.11.1 / 0.11.0 记录不改。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 
