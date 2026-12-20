@@ -58,12 +58,15 @@ export const STATUSES = ['open', 'answered', 'closed'];
 export const REPLY_POLL_MS = 400;
 
 /**
- * Built-in hard list. Always protected, whatever the config file says:
- * these sessions — and every descendant that carries them in its `parentID`
- * chain — are never valid `collab_send` targets.
- * (schema line + the long-lived main line.)
+ * Built-in hard list (0.11.x: intentionally **empty** — the former schema line
+ * entries were removed; protection is now managed entirely by `collab.json`'s
+ * `protect` array and the sidebar protect/unprotect actions).
+ *
+ * Kept as an exported constant so config merging (`loadConfig`) still has one
+ * place to combine built-in + options + config, and older tests/callers that
+ * import it keep working.
  */
-export const BUILTIN_PROTECT = ['ses_e1eb91cebffeTv1467ubJLKebk', 'ses_e23a4a23fffe4c4m7UQFR8dUL3'];
+export const BUILTIN_PROTECT: string[] = [];
 
 /**
  * Read-only agents never get `steer`: they are demoted to `queue` so an inbound
@@ -328,8 +331,9 @@ export const REPORT_INDEX_FILE = 'index.json';
  * lines in its own `context` injection and decides for itself whether to read.
  *
  * Deliberately **not** a delivery path: no `session.prompt`, no inbox entry, no
- * hand-off record, no bid, no thread. `BUILTIN_PROTECT` stays a one-way hard
- * boundary — this queue is on the other side of it (the owner pulls).
+ * hand-off record, no bid, no thread. The `protect` list (`BUILTIN_PROTECT`
+ * is currently empty) stays a one-way hard boundary — this queue is on the
+ * other side of it (the owner pulls).
  * `COLLAB_OWNER_QUEUE_DIR` overrides the directory (harness / sandbox runs).
  */
 export const OWNER_QUEUE_DIR =

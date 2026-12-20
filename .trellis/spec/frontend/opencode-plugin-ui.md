@@ -218,18 +218,19 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 
 ## 2.12 看板动作（0.8.0）
 
-- 四个动作（加急 / 冻结 / 解冻 / 归档）的编排**只存在于** `src/core/actions.ts`：工具与看板 RPC 共用；
+- 动作（加急 / 冻结 / 解冻 / 归档 / 保护 / 解除保护）的编排**只存在于** `src/core/actions.ts`：工具与看板 RPC 共用；
   工具对 protected 走 urgent 队列（`protected:"queue"`），看板走拒绝（`protected:"refuse"`）——这是**入口策略**，不是第二套规则。
 - RPC 写方法必须服务端强制门禁：protected 拒绝、只读 agent 降级、冻结优先；每次调用（成功或失败）追加一行
   `collab-audit.jsonl`（`{at,actor,action,target,ok,reason}`，只追加）。
 - `escalate` 没有真实发起会话时**拒绝**（否则对端无处回执）。
 - GUI 的「两步点击」降级路径：session arm 存 `{id, sid, kind:'session'}`，且**切换选中即清空**；handoff/bulk arm 也按 `(id, scope/bid)` 存 `kind` 隔离，切换目标/scope 不串台。`run()` 在任何 `await` **之前**捕获目标 sid——否则对话框开着时切换，动作会落到新会话。
 - `boardActions:false` 只隐藏按钮，RPC 仍可用（文档写清）。
-- **记录级交接归档/恢复**：`collab.state.archive` 增加可选 `handoff?: bool`（methods 顺序保持 `snapshot,escalate,freeze,unfreeze,archive`，白名单仍禁 path/command/shell）。`handoff:true` 要求合法且存在的 `bid`，只经 `mergeArchive` 写/清 `archivedAt`（幂等）；不改 `state/claim/receipt/title`，不调用 host `session.get`/`archiveSession`/保护检查，不删会话/记录；拒绝缺/非法/不存在 bid 为可读 `ok:false`。RPC receipt `action` 仍为方法名 `archive`。
+- **记录级交接归档/恢复**：`collab.state.archive` 增加可选 `handoff?: bool`（methods 顺序为 `snapshot,escalate,freeze,unfreeze,archive,protect,unprotect`，白名单仍禁 path/command/shell）。`handoff:true` 要求合法且存在的 `bid`，只经 `mergeArchive` 写/清 `archivedAt`（幂等）；不改 `state/claim/receipt/title`，不调用 host `session.get`/`archiveSession`/保护检查，不删会话/记录；拒绝缺/非法/不存在 bid 为可读 `ok:false`。RPC receipt `action` 仍为方法名 `archive`。
 - **未归属交接 GUI**：`orphan-handoff:<bid>` 可展开/收起（摘要保留 bid/state/flags/age/title + `▸/▾`，展开显示 from/claimBy/workspace，缺失 `-`），复制 bid 走 `interact.copyBid`；开放/已归档按 `handoff.archived` 拆分，已归档段 `orphan:archived-handoffs-toggle` 默认折叠（状态 key `orphan-archived-handoffs`），行 key `orphan-archived-handoff:<bid>`；写按钮 `orphan-handoff-archive:<bid>` / `orphan-handoff-restore:<bid>` 在 `actions:false` 或缺 slots 时隐藏（展开/复制仍在）。行 version 纳入 expanded、动作状态、locale、handoff 字段；2 s 轮询无变化必须稳定。**展开状态 key 与动作 arm/version scope key 分开**：展开用 `orphan-handoff:<bid>`，但 `sidebarActionVersion` / `armed.sid` 比较传裸 `bid`（无前缀），无 Dialog 两击 armed 后仅该行 version 变化并显示 armed 文案，其他行不重建。
 - **一键归档已完成子会话**：候选严格为 `parent` 非空、active、非 busy、非当前路由/侧栏本地 selected、`!protected`、`handoffs/locks/queue` 全空；工作区/全局候选同时排除 routed current 与 `state.selected`，父详情后代也排除 selected（root 本身仍不含）；工作区头 `workspace-archive-children:<workspace>`、全局 `archive-all-children`、父详情 `action:archive-children`（同工作区全部后代、环保护、不含 root）。先 `Dialog.ConfirmAsync`（无 Dialog 按 scopeKey 两击 armed），执行时用确认时捕获的 SID 列表逐个 `collab.state.archive`，单条失败不中断并计数/保留首条 detail，toast 汇总成功/失败，有成功仅 `store.load()` 一次，busy 禁重入；`actions:false` 全部隐藏。version 纳入候选 SID、busy/armed/actionsEnabled/locale。
 - **受保护预过滤**：snapshot `protected?: boolean` 由 `SnapshotSource.protect?()`（缺省不派生/不写键）+ listed `parent` 祖先链（cycle-safe、`MAX_LINEAGE_DEPTH`）派生；RPC output schema 声明可选 `protected` 不加入 required；`BoardSession.protected?` 仅在 true 时透传。候选阶段直接排除 protected（不进确认名单/不发 RPC/不计失败 toast）；会话行显示 `[protected]`（`panel.badgeProtected`），单会话 archive 按钮 `disabled` + `action.protected` help，`run('archive')` 防御性拒绝 snapshot-protected 目标；服务端 `archiveAction` 硬拒绝保留。`sessionRowDescriptor` / `detailVersion` 必须纳入 `Boolean(session.protected)`。
-- **中文入口与 `+` 菜单常驻**：中文 `panel.open`/`command.open` = `协作`（与 `panel.title` 一致），英文保持 `Open collab panel`；en/zh key 集合必须相等（当前各 136）。`AddMenuItem('session.panel')` **不得设 `opened`**，保证任何 `PanelState` 下宿主都提供入口；`run` 调 `OpenPanel` 打开或聚焦现有面板（不 toggle/close、不新增标签页）。
+- **保护 / 解除保护（0.11.x Q7/Q8）**：`BUILTIN_PROTECT = []`（constants 与 `scripts/collab-triage.mjs` 镜像），保护名单只来自 `collab.json` `protect` + `options.protect`；`src/config.ts` 的 `readConfigProtect()` 只读文件原始 protect，`setDirectProtect(sid, enabled)` 保留全部其他字段、`tmp+rename` 原子写、幂等，缺文件可创建，坏 JSON/非对象/非数组可读拒绝且不覆盖。`protectAction` + RPC `protect`/`unprotect`（`{target, session}`，ActionReceipt，每次调用一行审计，白名单不含 path/command/shell）：`unprotect` 移除直接列名前检查剩余保护（`options.protect`/内置名单/祖先链）：仍受保护则读拒绝 `ok:false` 且不写；仅直接列名时移除，未保护时幂等 `ok:true`；`protect` 幂等。快照 `SnapshotSource.protectDirect?()` → 仅直接列名写可选 `protectedDirect:true`（继承后代省略键，旧形状不变），schema 可选不加入 required，`BoardSession.protectedDirect?` 仅 true 透传；候选过滤仍只排除 `protected`。GUI：详情动作行在四动作/归档子会话后追加 `action:protect`/`action:unprotect`，每会话行小按钮 `session-protect:<sid>`（不改变选中/折叠、不误触树 toggle）；未保护→保护、`protectedDirect`→解除保护可点、仅 `protected`→解除保护 disabled + `action.protectInherited` help（点击只弹错误 toast，0 RPC）；`actions:false` 全部隐藏；busy 防重入；`Dialog.ConfirmAsync` + 无 Dialog 两击 armed 按 `(action, sid)` 隔离（`runSessionProtect` 同样防串台）；成功 `store.load()` 一次、失败 toast 不吞错；行/详情 version 纳入 `protectedDirect` 与 protect 动作状态（只重建该行）。配置读取 stamp 用 `mtimeMs/ctimeMs/size/ino`（尽力而为的缓存键）；`readConfigProtect()` 静默读文件（坏配置 `[]`，不刷日志）；`setDirectProtect` 原子但不加跨进程锁（已知边界：只有插件进程内单入口写）。
+- **中文入口与 `+` 菜单常驻**：中文 `panel.open`/`command.open` = `协作`（与 `panel.title` 一致），英文保持 `Open collab panel`；en/zh key 集合必须相等（当前各 143）。`AddMenuItem('session.panel')` **不得设 `opened`**，保证任何 `PanelState` 下宿主都提供入口；`run` 调 `OpenPanel` 打开或聚焦现有面板（不 toggle/close、不新增标签页）。
 
 ## 2.13 会话契约 / 四段注入 / 闸门（表态）/ 漂移（0.9.x）
 
@@ -437,7 +438,7 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
   （展开/收起只重建该父行 + 增删子行；未变化行 key/version 不变）；隐藏的子行不进 `ui.each`。归档组仍保持 `archived`
   折叠段内平铺（不在树里嵌套）；`group.counts` 仍统计全部 active 会话不受折叠影响。
 - **i18n**：新增 `panel.treeToggle`（带 `{{count}}`；en `child sessions ({{count}}) · click to fold or expand` /
-  zh `子会话（{{count}}）· 点击折叠或展开`），当前 en/zh 各 136 key 且集合相等；`▸/▾` 不翻译。
+  zh `子会话（{{count}}）· 点击折叠或展开`），当前 en/zh 各 143 key 且集合相等；`▸/▾` 不翻译。
 - **测试要点**（`test/gui-psycho-panel.mjs` 3b 段、`test/board-shape.mjs`）：默认折叠只显示根；展开后顺序/后代数/逐级缩进；
   toggle 不误触选中、行点击仍选中；2 s 轮询保留折叠且 key/version 稳定；current/selected 祖先链自动展开、手动收起保持、
   切换重展；空首次快照后再到目标、以及父会话后到（root→child）都会重新展开；parent 缺失/归档/跨工作区/自环/双/三环不丢行
@@ -446,9 +447,10 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
 ## 3. 只读是硬约束
 
 状态面板/计数条/TUI 侧栏**不得**出现写动作（释放锁、归档、改权限）。点击只允许
-`layout.open` / `panel.open` / toast。GUI 的显式写操作仅限右详情动作行与侧栏归档控件（0.8.0 / 0.11.x）：
+`layout.open` / `panel.open` / toast。GUI 的显式写操作仅限右详情动作行与侧栏归档/保护控件（0.8.0 / 0.11.x）：
 必须先确认（无 Dialog 时两击 armed）、经 `collab.state` RPC，并服从服务端门禁；受保护会话在候选阶段排除、
-单会话归档按钮 disabled、`run` 仍防御性拒绝；`actions:false`（`boardActions:false`）隐藏写按钮但 RPC 保留。
+单会话归档按钮 disabled、`run` 仍防御性拒绝；「保护/解除保护」只改 `collab.json` 的 `protect`（继承/options 来源
+禁用解除并说明，服务端拒绝）；`actions:false`（`boardActions:false`）隐藏写按钮但 RPC 保留。
 
 ## 4. TUI 侧栏
 
@@ -470,7 +472,7 @@ const client = session?.server?.client ?? ctx.client;   // ServerRef.client 已�
   已于 0.11.0 随旧 GUI 一起删除。
 - 每条新断言做完后做一次**变异验证**（改坏实现，确认断言真的失败），否则视为无效覆盖。
 - 版本号四处（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 的 `PLUGIN_VERSION`）必须一致。
-- 侧栏会话树（0.11.1 起）：见 §2.15；侧栏归档动作 / 受保护预过滤 / `+` 菜单常驻见 §2.12（0.11.2-rc.1 起）。
-  测试计数：`test/board-shape.mjs` 22、`test/snapshot-shape.mjs` 75、`test/gui-psycho-panel.mjs` 187、
-  `test/gui-psycho-p4.mjs` 127、`test/handoff-harness.mjs` 905；`gui/lib/core.js` md5
-  `3e52e79d71f7dfbb83fab81fb863b3e9`（`core.js` 由 `pnpm build` 确定性重建，不手改）。
+- 侧栏会话树（0.11.1 起）：见 §2.15；侧栏归档动作 / 受保护预过滤 / `+` 菜单常驻 / 保护·解除保护见 §2.12（0.11.2-rc.1 起）。
+  测试计数：`test/board-shape.mjs` 22、`test/snapshot-shape.mjs` 100、`test/gui-psycho-panel.mjs` 195、
+  `test/gui-psycho-p4.mjs` 156、`test/handoff-harness.mjs` 920、`test/readonly-default.mjs` 15；`gui/lib/core.js` md5
+  `212eafb364476cd91c3885a789222350`（`core.js` 由 `pnpm build` 确定性重建，不手改）。

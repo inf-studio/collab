@@ -95,3 +95,28 @@
 - 风险：RPC archive 语义扩展需确保默认 `handoff` 缺省走原会话归档路径完全不变；`actions.js` busy/armed 状态扩展不能影响现有四动作 arm key（按原 `(id,sid)`）；sidebar 行 version 新增动作状态不可破坏稳定行（无交互/无变化时指纹不变）；批量确认期间 store 轮询可能改变候选，必须使用捕获名单；protected 派生依赖 listed parent map + protect 名单（与 frozen lineage 同边界），无法解析的外部祖先需由服务端硬拒绝兜底。
 - 兼容：旧服务端无 `handoff` 字段时 GUI 记录级归档会收到 ok:false/toast，其余功能正常；旧快照 archived handoff 仍可显示在已归档折叠段。
 - 回滚：改动集中在 `src/core/actions.ts`、`src/rpc.ts`、`src/index.ts`、`gui/lib/{panel,actions,interact}.js`、`gui/init.js`、locales/tests/docs/spec；`gui/lib/core.js` 仅由 build 重建（若有 core 改动）；按显式文件清单 restore，不涉及数据迁移。
+
+## 6. 移除内置保护 + 侧栏保护/解除保护（Q7/Q8）
+
+- **移除内置**：`BUILTIN_PROTECT = []`（`src/constants.ts`）；`scripts/collab-triage.mjs` 镜像同步为空；测试中依赖内置保护的断言改为夹具 `collab.json protect` 配置（保护行为覆盖不减）；文档说明保护完全由配置/UI 管理。
+- **配置写路径**（`src/config.ts` 或新 core helper）：
+  - `readConfigProtect()` 读取 `collab.json` 原文件 `protect` 数组（不合并 options），供 snapshot 标记 `protectedDirect`。
+  - `setDirectProtect(sid, enabled)`：读原 JSON（缺失→`{}`；解析失败/非对象/`protect` 非数组→可读拒绝不覆盖），添加/去重或移除 sid，`tmp+rename` 原子写回并保留其余字段（`$comment`/aliases/report 等）；幂等（已列名再保护/未列名再解除仍 ok）；不触碰 `opened`/其他配置。
+  - disable 时校验「移除该 sid 后是否仍受保护」：若仍被 `options.protect` 或 lineage 祖先（config/options）保护 → `ok:false` 可读拒绝且不写；仅直接列名且无其他来源/祖先保护才移除；未保护/idempotent 则成功说明未变。
+- **服务端 core/RPC**：
+  - 新增 `protectAction`（core/actions.ts）：校验 sid 合法且会话存在（`ctx.session.get`，与 archive 一致）；`confirm !== true` 返回预览；执行 `setDirectProtect`；返回 `ActionResult`；不修改会话、不投递。
+  - `CollabState.methods` 新增 `protect` 与 `unprotect`（输入 `{ target: str, session: str }`，白名单无 path/command/shell；输出 ActionReceipt）；`src/index.ts` `runAction` 支持新 action 名并写审计（appendAudit 每次一行，成功/失败均记）；`snapshot` output schema 加可选 session `protectedDirect: bool`。
+  - `SnapshotSource` 加可选 `protectDirect?(): string[]`；`src/index.ts` 传 `protectDirect: () => readConfigProtect()`；`buildSnapshot` 输出 `protectedDirect: true`（仅 true 写键，无 source/旧服务端形状不变）；`BoardSession.protectedDirect?` 仅 true 透传；`rpc.ts` 类型/schema 可选。
+- **GUI**：
+  - `gui/lib/actions.js`：`createActionState` 扩展 `protect/unprotect` 动作（keep 现有四动作顺序/arm key/version 不回归）；`run('protect'|'unprotect', sid)` 用现有 `prepare` 确认/两击回退 + busy + toast + 成功 `store.load()` + emit；`runArchiveChildren` 等不变。新增 `runSessionProtect(sid, enable)` 或复用同一入口供行按钮。
+  - `gui/init.js`：panelDeps.slots 增加保护回调（例如 `protectSession(sid, enable)`），透传 actionState；version 纳入 protected/protectedDirect/动作状态/locale。
+  - `gui/lib/panel.js`：
+    - 会话行 `sessionRowNode`：在徽标/行内添加小按钮 key `session-protect:${sid}`（未保护文案 `action.protect`/已保护 `action.unprotect`），disabled 当 `actions:false` / 继承或 options 保护 / busy；help 说明；点击只触发保护动作不改选中。
+    - 详情动作行：现有四动作 + archive-children 后追加 protect/unprotect 按钮 key `action:protect`/`action:unprotect`（继承时 disabled + help；`actions:false` 不渲染）；行 version 纳入。
+    - 候选过滤继续排除 `session.protected`（解除保护后下一快照恢复候选）。
+  - i18n en/zh 新增：`action.protect`（Protect/保护）、`action.unprotect`（Unprotect/解除保护）、`action.protectConfirm`、`action.unprotectConfirm`、`action.protectDesc`、`action.unprotectDesc`、`action.protectInherited`（继承/options 帮助）、`action.protectOptions`（或合并一条说明）、`action.done`/failed 复用；`panel.badgeProtected` 已有；en/zh key 集合相等并更新计数。
+- **测试**：
+  - 核心：移除内置后默认无保护（原内置 sid 未配置时可归档/投递）；配置 protect 仍生效并继承；`protectAction` 增删只改 collab.json protect 保留其他字段，非法/缺失会话/坏 JSON 拒绝，options/继承解除拒绝，幂等；审计行；RPC methods 序列含 protect/unprotect 且白名单通过。
+  - GUI panel/p4：详情与行按钮出现条件/文案/禁用/help/actions:false；确认/两击回退/失败 toast/成功刷新一次/busy 防重入；`protectedDirect` 透传与候选恢复；稳定行 version；i18n key 相等。
+  - 旧测试中依赖 BUILTIN_PROTECT 的改用可配置夹具并保留原保护断言。
+- **文档/版本**：README/docs/spec/CHANGELOG `[Unreleased]` 更新（测试计数、i18n 计数、RPC methods、保护说明、移除内置）；本实现轮不 bump 版本（后续按用户确认发 `0.11.2-rc.2`）。

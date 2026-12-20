@@ -63,3 +63,14 @@ Desktop GUI 协作侧栏补齐两块归档/操作能力：
 - Q4（用户 2026-12-20，截图反馈受保护会话拒绝 toast）：**批量归档预过滤受保护会话**——snapshot 增加只读 `protected` 标记，候选/确认名单直接排除受保护会话（不弹失败 toast）；单会话归档对 protected 禁用；不绕过 `BUILTIN_PROTECT`，服务端拒绝保留。
 - Q5（用户 2026-12-20，截图指「+」菜单「打开协作面板」并批注“改名协作”）：中文 `panel.open` / `command.open` 文案改为「协作」（英文保持原样）。
 - Q6（用户 2026-12-20，截图红框「+」菜单缺失协作项并标注“+ 协作入口”）：`AddMenuItem('session.panel')` 不再用 `opened` 让宿主隐藏入口，任何面板状态下「+」菜单都常驻「协作」入口，点击打开/聚焦现有协作面板（不 toggle 关闭、不加新标签页）。
+
+## 追加需求（2026-12-20 第二轮，用户确认 Q7/Q8）
+
+- Q7（用户 2026-12-20）：**移除两项内置保护**——清空 `BUILTIN_PROTECT`（同时移除 `ses_e1eb91cebffeTv1467ubJLKebk` schema 线与 `ses_e23a4a23fffe4c4m7UQFR8dUL3` 长驻主线）；以后保护名单完全由 `collab.json` 的 `protect` + 侧栏 UI 管理，任何会话（含上述两项）都可被保护/解除保护；同步 `scripts/collab-triage.mjs` 镜像、测试与文档。
+- Q8（用户 2026-12-20）：**侧栏新增 保护/解除保护 操作按钮**：
+  - 入口两处：① 选中会话详情动作行（现有四动作旁）显示「保护」/「解除保护」；② 每个会话行显示小按钮「保护」/「解除保护」。
+  - 数据：读写 `~/.config/opencode/collab.json` 的 `protect` 数组（保留其他字段，原子写入）；新增 RPC 动作 `collab.state.protect` / `collab.state.unprotect`（ActionReceipt 形状不变，写审计行），成功后刷新快照；配置 mtime 缓存使保护立即生效。
+  - 确认/降级：沿用 Dialog.ConfirmAsync 确认与无 Dialog 两击 armed 回退；`actions:false` 隐藏保护/解除保护按钮；busy 防重入。
+  - 直接列名（config protect 中）→「解除保护」可点；仅因父会话 lineage 继承或 options.protect 提供的受保护 →「解除保护」禁用并给 help 说明（继承自父会话/由 options 提供，不能在侧栏解除）；未保护 →「保护」。解除操作只从 collab.json 移除 sid；若仍被 options/祖先保护则服务端可读拒绝且不写。
+  - 受保护会话仍显示 `[protected]` 徽标；解除保护后下一次快照刷新 `[protected]` 消失、归档按钮恢复可用。
+  - 快照新增可选只读 `protectedDirect?: boolean`（直接在 config protect 列名，用于判定按钮可编辑性 / 行 version 稳定）；`SnapshotSession/BoardSession/RPC schema` 可选不加入 required。

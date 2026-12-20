@@ -134,5 +134,12 @@
   "action.archiveChildrenAllFailed": "Archived 0/{{total}} · all failed",
   "panel.badgeProtected": "protected session (archive refused)",
   "action.protected": "Protected session cannot be archived",
-  "action.protectedDesc": "Protected sessions (protect list and descendants) are refused by the server; no request was sent."
+  "action.protectedDesc": "Protected sessions (protect list and descendants) are refused by the server; no request was sent.",
+  "action.protect": "Protect",
+  "action.unprotect": "Unprotect",
+  "action.protectConfirm": "Protect {{sid}}?",
+  "action.protectDesc": "Adds this session to collab.json protect (its descendants become protected too). No session or message is changed.",
+  "action.unprotectConfirm": "Unprotect {{sid}}?",
+  "action.unprotectDesc": "Removes this session from collab.json protect (other config fields are kept). Refused when protection is inherited from a parent session or options.",
+  "action.protectInherited": "Protected through a parent session or options — cannot unprotect from the sidebar"
 }

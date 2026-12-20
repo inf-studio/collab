@@ -31,7 +31,7 @@ import { DRIFT_NO_ADVANCE_TURNS, DRIFT_PARKED_MS, GATE_TODO_LIMIT, SUSPEND_FALLB
 import { evaluate as evaluateDrift, markDrifted, driftUnresolved } from './core/drift.ts';
 import { normalizeWakeWhen, parseWakeWhen, wakeExpired, wakeLabel, wakePhrase } from './core/wake.ts';
 import { firstHumanInstruction, messageTextOf, resolveMissionAnchor } from './core/mission-resolve.ts';
-import { createConfigReader } from './config.ts';
+import { createConfigReader, readConfigProtect, setDirectProtect } from './config.ts';
 import {
   COLLAB_TOOL_ACTIONS,
   EVENT_TYPES,
@@ -43,7 +43,14 @@ import {
   PACING_WINDOW_MAX_MS,
   PACING_WINDOW_MS
 } from './constants.ts';
-import { appendAudit, archiveAction, escalateAction, freezeAction, sanitizeReason as sanitizeActionReason } from './core/actions.ts';
+import {
+  appendAudit,
+  archiveAction,
+  escalateAction,
+  freezeAction,
+  protectAction,
+  sanitizeReason as sanitizeActionReason
+} from './core/actions.ts';
 import type { ActionContext } from './core/actions.ts';
 import { createHandoffChain } from './core/chain.ts';
 import { awarenessText } from './core/awareness.ts';
@@ -420,7 +427,10 @@ const plugin: Plugin.Plugin = {
       return 'session';
     };
 
-    async function runAction(action: 'escalate' | 'freeze' | 'unfreeze' | 'archive', input: JsonObject | undefined): Promise<ActionReceipt> {
+    async function runAction(
+      action: 'escalate' | 'freeze' | 'unfreeze' | 'archive' | 'protect' | 'unprotect',
+      input: JsonObject | undefined
+    ): Promise<ActionReceipt> {
       const sessionInput = String(input?.session ?? '').trim();
       const actor = sessionInput || 'gui';
       const target = String(input?.target ?? '').trim();
@@ -462,15 +472,22 @@ const plugin: Plugin.Plugin = {
                     restore: input?.restore === true,
                     confirm: true
                   })
-                : await freezeAction(actionContext, {
-                    actor,
-                    scope: scopeOf(input, target),
-                    target,
-                    reason: input?.reason,
-                    until: input?.until,
-                    freeze: action !== 'unfreeze',
-                    confirm: true
-                  });
+                : action === 'protect' || action === 'unprotect'
+                  ? await protectAction(actionContext, {
+                      actor,
+                      target,
+                      enable: action === 'protect',
+                      confirm: true
+                    })
+                  : await freezeAction(actionContext, {
+                      actor,
+                      scope: scopeOf(input, target),
+                      target,
+                      reason: input?.reason,
+                      until: input?.until,
+                      freeze: action !== 'unfreeze',
+                      confirm: true
+                    });
           receipt = { ok: result.ok, action, target: result.target, detail: result.detail };
         } catch (error) {
           // A readable refusal (protected / frozen / validation) is a receipt with
@@ -510,9 +527,13 @@ const plugin: Plugin.Plugin = {
       // 0.6.0 (`collab_freeze`): live freezes → the optional `frozen` / `freeze`
       // markers. Read-only; an empty file is simply "nothing is frozen".
       freezes: () => readFreezes(),
-      // 0.11.x (sidebar archive actions): configured protect list (built-in +
-      // user) → optional read-only `protected` session marker. Read-only.
-      protect: () => readConfig().protect
+      // 0.11.x (sidebar archive actions): configured protect list (options +
+      // collab.json; built-in list currently empty) → optional read-only
+      // `protected` session marker. Read-only.
+      protect: () => readConfig().protect,
+      // 0.11.x (Q8): raw `collab.json` protect list only → optional
+      // `protectedDirect` marker (does the sidebar allow "unprotect" here?).
+      protectDirect: () => readConfigProtect()
     });
     const rpcDomain = (host as { rpc?: Plugin.Context['rpc'] }).rpc;
     const rpcRegistration = rpcDomain
@@ -526,7 +547,9 @@ const plugin: Plugin.Plugin = {
             escalate: input => runAction('escalate', input as JsonObject | undefined),
             freeze: input => runAction('freeze', input as JsonObject | undefined),
             unfreeze: input => runAction('unfreeze', input as JsonObject | undefined),
-            archive: input => runAction('archive', input as JsonObject | undefined)
+            archive: input => runAction('archive', input as JsonObject | undefined),
+            protect: input => runAction('protect', input as JsonObject | undefined),
+            unprotect: input => runAction('unprotect', input as JsonObject | undefined)
           })
           .catch(error => {
             // A failed registration must not fail the whole plugin: the tools
@@ -537,7 +560,7 @@ const plugin: Plugin.Plugin = {
       : undefined;
     log(
       rpcRegistration
-        ? `rpc ok: collab.state.snapshot + 4 write actions (boardActions=${readConfig().boardActions})`
+        ? `rpc ok: collab.state.snapshot + 6 write actions (boardActions=${readConfig().boardActions})`
         : 'rpc skipped: host has no ctx.rpc'
     );
 
@@ -669,6 +692,9 @@ export const __internals = {
   escalateAction,
   freezeAction,
   archiveAction,
+  protectAction,
+  readConfigProtect,
+  setDirectProtect,
   appendAudit,
   // 0.9.0 (`11-20-collab-store`): the message log + the rebuildable projection.
   // The harness drives these directly (no host, temp paths): the envelope line

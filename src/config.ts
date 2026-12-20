@@ -12,9 +12,12 @@ import {
   LOCK_WAITER_TTL_MIN_MS,
   PACING_WINDOW_MAX_MS
 } from './constants.ts';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { dirname } from 'node:path';
+import { errText } from './log.ts';
 import type { CollabConfig } from './types.ts';
-import { asObject, clamp, dedupe, mtime, readJsonFile } from './util.ts';
+import { asObject, clamp, dedupe, readJsonFile } from './util.ts';
 
 /** Read `collab.json` + `collab-aliases.json` + `ctx.options` into one value. */
 export function loadConfig(options: unknown): CollabConfig {
@@ -48,7 +51,9 @@ export function loadConfig(options: unknown): CollabConfig {
         ? fromOptions.allowWrite
         : DEFAULTS.allowWrite;
 
-  // `protect` is additive: the built-in hard list can never be removed by config.
+  // `protect` is additive across the built-in list (currently empty), ctx.options
+  // and `collab.json`; the sidebar protect/unprotect actions edit the file's
+  // `protect` array directly (see `setDirectProtect`).
   const protect = dedupe([
     ...BUILTIN_PROTECT,
     ...(Array.isArray(fromOptions.protect) ? fromOptions.protect : []),
@@ -195,6 +200,96 @@ export function loadConfig(options: unknown): CollabConfig {
 export type ConfigReader = () => CollabConfig;
 
 /**
+ * Best-effort cache stamp: mtime + ctime + size + inode. Combining them makes
+ * an immediate same-millisecond / same-size rewrite very unlikely to keep the
+ * cached config, but it is still a stat heuristic (not a content hash).
+ */
+function configStamp(path: string): string {
+  try {
+    const stat = statSync(path);
+    return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`;
+  } catch {
+    return '0:0:0:0';
+  }
+}
+
+/**
+ * The raw `protect` array from `collab.json` only — never merged with
+ * `ctx.options.protect` or the (now empty) built-in list. The snapshot's
+ * read-only `protectedDirect` marker uses this to tell "listed directly in the
+ * config (editable in the sidebar)" from "inherited from an ancestor / options".
+ * Unreadable / malformed files yield `[]` (never throw, never write).
+ */
+export function readConfigProtect(): string[] {
+  // Silent read: the snapshot polls this every 2 s, so a broken file must not
+  // log a line per poll. Unreadable / malformed yields [] (never throw/write).
+  try {
+    const file = asObject(JSON.parse(readFileSync(CONFIG_PATH, 'utf8')));
+    if (!Array.isArray(file.protect)) return [];
+    return dedupe(file.protect.map(entry => String(entry ?? '').trim()).filter(Boolean));
+  } catch {
+    return [];
+  }
+}
+
+export interface DirectProtectWrite {
+  changed: boolean;
+  protect: string[];
+}
+
+/**
+ * Add/remove one session id in `collab.json`'s `protect` array, preserving
+ * every other field and writing atomically (`tmp + rename`). Idempotent when
+ * the id is already present/absent. A missing file is created as `{ protect }`;
+ * invalid JSON, a non-object root or a non-array `protect` throws a readable
+ * error **without overwriting** the file.
+ */
+export function setDirectProtect(sid: string, enabled: boolean): DirectProtectWrite {
+  const member = String(sid ?? '').trim();
+  if (!member) throw new Error('setDirectProtect: 会话 id 不能为空');
+
+  let text = '';
+  try {
+    text = readFileSync(CONFIG_PATH, 'utf8');
+  } catch (error) {
+    if ((error as { code?: unknown })?.code !== 'ENOENT') {
+      throw new Error(`无法读取配置 ${CONFIG_PATH}：${errText(error)}`);
+    }
+  }
+  let obj: Record<string, unknown> = {};
+  if (text.trim()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw new Error(`配置 ${CONFIG_PATH} 不是合法 JSON，拒绝覆盖：${errText(error)}`);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`配置 ${CONFIG_PATH} 顶层不是 JSON 对象，拒绝覆盖`);
+    }
+    obj = parsed as Record<string, unknown>;
+  }
+  let current: string[] = [];
+  if (obj.protect !== undefined) {
+    if (!Array.isArray(obj.protect)) {
+      throw new Error(`配置 ${CONFIG_PATH} 的 protect 不是数组，拒绝覆盖`);
+    }
+    current = dedupe(obj.protect.map(entry => String(entry ?? '').trim()).filter(Boolean));
+  }
+  const has = current.includes(member);
+  const next = enabled ? (has ? current : [...current, member]) : current.filter(id => id !== member);
+  const changed = next.length !== current.length || next.some((id, index) => id !== current[index]);
+  if (changed) {
+    obj.protect = next;
+    mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+    const tmp = `${CONFIG_PATH}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+    renameSync(tmp, CONFIG_PATH);
+  }
+  return { changed, protect: next };
+}
+
+/**
  * Config is re-read lazily on every use (mtime-cached) instead of once in
  * `setup`, so editing `collab.json` (aliases / protect / autoDeliver /
  * maxInject / allowWrite) takes effect immediately — no plugin reload or server
@@ -203,7 +298,7 @@ export type ConfigReader = () => CollabConfig;
 export function createConfigReader(options: unknown): ConfigReader {
   let cache: { stamp: string; config: CollabConfig } | undefined;
   return function readConfig() {
-    const stamp = `${mtime(CONFIG_PATH)}:${mtime(LEGACY_ALIAS_PATH)}`;
+    const stamp = `${configStamp(CONFIG_PATH)}:${configStamp(LEGACY_ALIAS_PATH)}`;
     if (cache?.stamp === stamp) return cache.config;
     const config = loadConfig(options);
     cache = { stamp, config };

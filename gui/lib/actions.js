@@ -29,6 +29,8 @@ const BOARD_ACTIONS = ['escalate', 'freeze', 'unfreeze', 'archive'];
 const BULK_ACTION = 'archiveChildren';
 const HANDOFF_ARCHIVE_ID = 'archiveHandoff';
 const HANDOFF_RESTORE_ID = 'restoreHandoff';
+const PROTECT_ID = 'protect';
+const UNPROTECT_ID = 'unprotect';
 
 /** @param {any} ctx @returns {string} */
 function routedSessionId(ctx) {
@@ -87,15 +89,29 @@ function createActionState(ctx, deps) {
   /** @param {string} id @param {string} sid */
   const armedHere = (id, sid) =>
     Boolean(armed && armed.id === id && armed.sid === sid);
-  /** Snapshot says this target is on the protected line (or inherits it). */
+  /** Snapshot row for one sid (used for defensive guards). */
   /** @param {string} sid */
-  const protectedInSnapshot = sid => {
+  const sessionInSnapshot = sid => {
     const data = store && store.state ? store.state.data : undefined;
     /** @type {any[]} */
     const list = data && Array.isArray(data.sessions) ? data.sessions : [];
-    return list.some(
+    return list.find(
       /** @param {any} session */
-      session => session && String(session.sid) === String(sid) && session.protected === true
+      session => session && String(session.sid) === String(sid)
+    );
+  };
+  /** Snapshot says this target is on the protected line (or inherits it). */
+  /** @param {string} sid */
+  const protectedInSnapshot = sid => {
+    const session = sessionInSnapshot(sid);
+    return Boolean(session && session.protected === true);
+  };
+  /** Snapshot says this target is protected only through lineage/options. */
+  /** @param {string} sid */
+  const inheritedProtectedInSnapshot = sid => {
+    const session = sessionInSnapshot(sid);
+    return Boolean(
+      session && session.protected === true && session.protectedDirect !== true
     );
   };
 
@@ -126,6 +142,7 @@ function createActionState(ctx, deps) {
       effective ? [effective.id, effective.sid, effective.kind] : null,
       actionsEnabled(),
       childSids,
+      session ? [Boolean(session.protected), Boolean(session.protectedDirect)] : null,
       fmt.localeKey(ctx)
     ]);
   }
@@ -139,7 +156,7 @@ function createActionState(ctx, deps) {
   function sidebarVersion(scopeKey) {
     const scope = scopeKey === undefined ? null : String(scopeKey);
     const scopeArmed =
-      armed && armed.kind !== 'session' && (scope === null || armed.sid === scope)
+      armed && (scope === null || armed.sid === scope)
         ? [armed.id, armed.sid, armed.kind]
         : null;
     return fmt.versionOf([
@@ -205,13 +222,21 @@ function createActionState(ctx, deps) {
         ? 'action.freezeConfirm'
         : id === 'unfreeze'
           ? 'action.unfreezeConfirm'
-          : 'action.archiveConfirm';
+          : id === 'protect'
+            ? 'action.protectConfirm'
+            : id === 'unprotect'
+              ? 'action.unprotectConfirm'
+              : 'action.archiveConfirm';
     const note =
       id === 'freeze'
         ? 'action.freezeDesc'
         : id === 'unfreeze'
           ? 'action.unfreezeDesc'
-          : 'action.archiveDesc';
+          : id === 'protect'
+            ? 'action.protectDesc'
+            : id === 'unprotect'
+              ? 'action.unprotectDesc'
+              : 'action.archiveDesc';
     const go = await dialog.ConfirmAsync({
       title: t(question, { sid }),
       body: t(note),
@@ -224,7 +249,7 @@ function createActionState(ctx, deps) {
   /**
    * @param {string} id
    * @param {string} sid
-   * @param {{ protected?: boolean }} [opts]
+   * @param {{ protected?: boolean, inheritedProtected?: boolean }} [opts]
    */
   async function run(id, sid, opts) {
     if (busy !== null) return;
@@ -239,6 +264,21 @@ function createActionState(ctx, deps) {
       interact.toastShow(ctx, {
         title: t('action.protected'),
         description: t('action.protectedDesc'),
+        variant: 'error'
+      });
+      return;
+    }
+    // Defensive guard: unprotect is only editable when the session is listed
+    // directly in collab.json's protect (not inherited/options-protected).
+    if (
+      id === 'unprotect' &&
+      ((opts && opts.inheritedProtected === true) || inheritedProtectedInSnapshot(target))
+    ) {
+      armed = null;
+      emit();
+      interact.toastShow(ctx, {
+        title: label(id),
+        description: t('action.protectInherited'),
         variant: 'error'
       });
       return;
@@ -298,6 +338,17 @@ function createActionState(ctx, deps) {
       armed = null;
       emit();
     }
+  }
+
+  /**
+   * Sidebar row entry point for protect/unprotect: reuses the same confirm /
+   * two-click arm / busy / toast / refresh path as `run` (`enable=true` →
+   * `protect`, `enable=false` → `unprotect`).
+   * @param {string} sid
+   * @param {boolean} enable
+   */
+  function runSessionProtect(sid, enable) {
+    return run(enable ? PROTECT_ID : UNPROTECT_ID, sid);
   }
 
   /**
@@ -590,6 +641,25 @@ function createActionState(ctx, deps) {
         })
       );
     }
+    const isProtected = Boolean(session && session.protected);
+    const isProtectedDirect = Boolean(session && session.protectedDirect);
+    const isInheritedProtected = isProtected && !isProtectedDirect;
+    const protectId = isProtected ? UNPROTECT_ID : PROTECT_ID;
+    const protectLabel = label(protectId);
+    const protectArmed = armedHere(protectId, sid);
+    buttons.push(
+      ui.button({
+        key: `action:${protectId}`,
+        text: protectArmed ? `${t('action.armed')} ${protectLabel}` : protectLabel,
+        variant: 'neutral',
+        size: 'small',
+        disabled: busy !== null || isInheritedProtected,
+        help: isInheritedProtected ? t('action.protectInherited') : `${protectLabel} · ${sid}`,
+        onPress: () => {
+          void run(protectId, sid, { inheritedProtected: isInheritedProtected });
+        }
+      })
+    );
     const rowChildren = [...buttons];
     if (busy) {
       rowChildren.push(
@@ -643,6 +713,7 @@ function createActionState(ctx, deps) {
     sidebarVersion,
     uiState,
     run,
+    runSessionProtect,
     runHandoffArchive,
     runArchiveChildren,
     get busy() {
@@ -662,5 +733,7 @@ module.exports = {
   BULK_ACTION,
   HANDOFF_ARCHIVE_ID,
   HANDOFF_RESTORE_ID,
+  PROTECT_ID,
+  UNPROTECT_ID,
   createActionState
 };

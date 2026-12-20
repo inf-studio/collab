@@ -187,6 +187,7 @@ function buildBoard(snapshot, freezes = [], now = Date.now(), me) {
 				...session.parent ? { parent: String(session.parent) } : {},
 				archived: Boolean(session.archived),
 				...session.protected ? { protected: true } : {},
+				...session.protectedDirect ? { protectedDirect: true } : {},
 				...frozen ? { frozen } : {},
 				urgent: myHandoffs.some((handoff) => handoff.priority === "urgent") || myQueue.some((item) => item.priority === "urgent"),
 				locks: myLocks,

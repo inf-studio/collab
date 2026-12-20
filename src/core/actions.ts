@@ -1,6 +1,6 @@
 /**
- * 0.8.0 (`board2-actions`): the four **write actions** of the collaboration
- * board — escalate / freeze / unfreeze / archive — in one place.
+ * 0.8.0 (`board2-actions`): the **write actions** of the collaboration board —
+ * escalate / freeze / unfreeze / archive (+ 0.11.x protect / unprotect) — in one place.
  *
  * 0.6.0 (`collab_escalate`, `collab_freeze`) and 0.5.0 (`collab_archive`) said
  * what each action *is*; this module is the orchestration both entry points run:
@@ -14,7 +14,8 @@
  *
  * There is deliberately **no second rule set** here:
  *
- *   - the protected guard (`BUILTIN_PROTECT` + lineage, `core/lineage.ts`);
+ *   - the protected guard (`protect` list from collab.json / options; built-in
+ *     list currently empty, + lineage, `core/lineage.ts`);
  *   - the read-only-agent demotion (`explore` / `plan` → `queue`, forced);
  *   - the freeze-before-escalate precedence (`core/freeze.ts`);
  *   - the `[protected*]` archive refusal (`core/archive.ts` callers);
@@ -34,7 +35,8 @@
  */
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
-import { AUDIT_FILE, BCAST_DONE_STATES } from '../constants.ts';
+import { AUDIT_FILE, BCAST_DONE_STATES, BUILTIN_PROTECT } from '../constants.ts';
+import { readConfigProtect, setDirectProtect } from '../config.ts';
 import { isValidThreadID, newCorrelationID, normalizeThreadID } from '../ids.ts';
 import { errText, log } from '../log.ts';
 import type {
@@ -97,7 +99,7 @@ export interface ActionContext {
   listSessions(input?: { directory?: string; limit?: number }): Promise<SessionInfoLike[]>;
 }
 
-export type ActionName = 'escalate' | 'freeze' | 'unfreeze' | 'archive' | 'restore';
+export type ActionName = 'escalate' | 'freeze' | 'unfreeze' | 'archive' | 'restore' | 'protect' | 'unprotect';
 
 /** One action run. `content` is the tool text; `detail` is the one-line verdict. */
 export interface ActionResult {
@@ -371,7 +373,7 @@ export async function escalateAction(actions: ActionContext, input: EscalateInpu
     throw invalid(
       `拒绝加急：目标 ${targetSid} ${
         guard.depth === 0 ? '本身' : `的祖先（第 ${guard.depth} 级）${guard.sessionID} `
-      }在 protect 名单内（collab.json 的 protect + 内置硬名单）。` +
+      }在 protect 名单内（collab.json / options 的 protect 名单）。` +
         '看板动作不投递、也不写队列项（0 条 prompt / 0 队列项）；需要请求该会话请用 collab_request_owner。未写入任何内容。'
     );
   }
@@ -994,7 +996,7 @@ export async function archiveAction(actions: ActionContext, input: ArchiveInput)
   if (guard) {
     const where = guard.depth === 0 ? '本身' : `的祖先（第 ${guard.depth} 级）${guard.sessionID} `;
     throw invalid(
-      `拒绝归档：${sessionID} ${where}在 protect 名单内（collab.json 的 protect + 内置硬名单）。未做任何修改。`
+      `拒绝归档：${sessionID} ${where}在 protect 名单内（collab.json / options 的 protect 名单）。未做任何修改。`
     );
   }
 
@@ -1077,4 +1079,140 @@ export async function archiveAction(actions: ActionContext, input: ArchiveInput)
       : `恢复：collab_archive { session:"${sessionID}", restore:true, confirm:true }。`
   ];
   return actionResult({ action, target: sessionID, ok, detail, lines: content });
+}
+
+/* ----------------------------------------------------------------- protect */
+
+export interface ProtectInput {
+  /** The calling session (audit only). */
+  actor?: string;
+  /** Target session id (`ses_…`). */
+  target?: string;
+  /** `true` (default) = add to collab.json protect; `false` = remove it. */
+  enable?: boolean;
+  confirm?: boolean;
+}
+
+/**
+ * Sidebar protect/unprotect (0.11.x): add/remove one session id in
+ * `collab.json`'s `protect` array. Only the config file changes — no session is
+ * patched, no message is sent. Unprotect is allowed only when removing the
+ * direct entry actually leaves the session unprotected; if `options.protect`
+ * (or the built-in list) still names it, or an ancestor remains protected
+ * after the removal, the action refuses readably and writes nothing. Removing
+ * (or adding) only the direct entry is the one file edit here.
+ * `confirm !== true` is a preview.
+ */
+export async function protectAction(actions: ActionContext, input: ProtectInput): Promise<ActionResult> {
+  const { ctx, readConfig } = actions;
+  const enable = input.enable !== false;
+  const action: ActionName = enable ? 'protect' : 'unprotect';
+  const raw = String(input.target ?? '').trim();
+  const label = enable ? '保护（加入 collab.json protect）' : '解除保护（从 collab.json protect 移除）';
+
+  if (!raw) {
+    const lines = ['缺少 target：需要会话 id（ses_…）。未做任何修改。'];
+    return actionResult({ action, target: '', ok: false, detail: lines[0], lines });
+  }
+  if (!/^ses_[A-Za-z0-9_-]+$/.test(raw)) {
+    const lines = [`target 格式不合法：${JSON.stringify(raw)}（期望 ses_… 会话 id）。未做任何修改。`];
+    return actionResult({ action, target: raw, ok: false, detail: lines[0], lines });
+  }
+
+  let info: SessionInfoLike;
+  try {
+    info = await ctx.session.get({ sessionID: raw });
+  } catch (error) {
+    const lines = [`会话不存在或不可读：${raw}（${errText(error)}）。未做任何修改。`];
+    return actionResult({ action, target: raw, ok: false, detail: lines[0], lines });
+  }
+
+  const config = readConfig();
+  const direct = readConfigProtect();
+  const targetLine =
+    `目标: ${raw}  agent=${info?.agent ?? '?'}  state=${sessionState(info)}  ` +
+    `标题="${truncate(info?.title ?? '(untitled)', 60)}"`;
+  const directLine = `直接列名（collab.json protect）: ${direct.includes(raw) ? '是' : '否'}`;
+
+  // Sources other than the file's direct entry: ctx.options.protect and the
+  // (currently empty) built-in list. The `!direct.includes(raw)` fallback also
+  // covers callers/fakes that only report options protection through the
+  // merged readConfig() list.
+  const optionsFile = asObject((ctx as { options?: unknown } | undefined)?.options);
+  const optionsList = Array.isArray(optionsFile.protect)
+    ? optionsFile.protect.map(entry => String(entry ?? '').trim()).filter(Boolean)
+    : [];
+  const protectedByOtherSource =
+    optionsList.includes(raw) ||
+    BUILTIN_PROTECT.includes(raw) ||
+    (config.protect.includes(raw) && !direct.includes(raw));
+
+  if (!enable) {
+    // Removing the direct entry must leave no effective protection behind:
+    // if options/built-in still names it, or an ancestor remains protected
+    // after the removal, refuse readably and write nothing.
+    const remainingProtect = config.protect.filter(id => id !== raw || protectedByOtherSource);
+    const guardAfter = await createLineage(ctx).protectedAncestor(raw, remainingProtect);
+    if (protectedByOtherSource || guardAfter?.depth === 0) {
+      const reason =
+        '该会话仍受 options.protect（或内置保护名单）保护；仅移除 collab.json 的直接列名不会解除保护，不能在侧栏解除。';
+      const lines = [
+        `拒绝解除保护：${raw}`,
+        targetLine,
+        directLine,
+        `原因: ${reason}`,
+        '未修改 collab.json，也未改动任何会话。'
+      ];
+      return actionResult({ action, target: raw, ok: false, detail: `拒绝解除保护：${reason}`, lines });
+    }
+    if (guardAfter) {
+      const reason = `该会话受父会话 ${guardAfter.sessionID} 继承保护（第 ${guardAfter.depth} 级），移除 collab.json 的直接列名后仍受保护，不能在侧栏解除；请先解除其祖先。`;
+      const lines = [
+        `拒绝解除保护：${raw}`,
+        targetLine,
+        directLine,
+        `原因: ${reason}`,
+        '未修改 collab.json，也未改动任何会话。'
+      ];
+      return actionResult({ action, target: raw, ok: false, detail: `拒绝解除保护：${reason}`, lines });
+    }
+  }
+
+  if (input.confirm !== true) {
+    const lines = [
+      '未执行（confirm 不为 true，仅预览）。保护/解除保护只读写 collab.json 的 protect 数组，不改任何会话。',
+      targetLine,
+      directLine,
+      `动作: ${label}`,
+      enable
+        ? '确认后把该会话加入 collab.json 的 protect（保留其他字段，原子写入）。'
+        : '确认后把该会话从 collab.json 的 protect 移除（保留其他字段，原子写入）。',
+      '说明: 保护是血缘护栏，受保护会话的任意层级子会话同样受保护。'
+    ];
+    return actionResult({ action, target: raw, preview: true, detail: '仅预览（未写入）', lines });
+  }
+
+  let write: ReturnType<typeof setDirectProtect>;
+  try {
+    write = setDirectProtect(raw, enable);
+  } catch (error) {
+    const message = errText(error);
+    const lines = [`${enable ? '保护' : '解除保护'}失败：${message}`, targetLine, directLine, '未修改任何内容。'];
+    return actionResult({ action, target: raw, ok: false, detail: lines[0], lines });
+  }
+
+  const detail = write.changed
+    ? `${enable ? '已保护' : '已解除保护'} → ${raw}`
+    : enable
+      ? `已在 protect 名单中（幂等，未重复写入）→ ${raw}`
+      : `当前未受保护（幂等，未变更）→ ${raw}`;
+  const lines = [
+    detail,
+    targetLine,
+    directLine,
+    `动作: ${label}`,
+    write.changed ? `collab.json protect: [${write.protect.join(', ')}]` : 'collab.json protect: 未变（幂等）',
+    '注: 只修改 collab.json 的 protect 数组（其他字段保留）；不改任何会话/消息；配置按 mtime 缓存立即生效。'
+  ];
+  return actionResult({ action, target: raw, detail, lines });
 }

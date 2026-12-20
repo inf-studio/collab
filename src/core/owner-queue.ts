@@ -2,9 +2,9 @@
  * D1 (0.4.0): the **owner review queue** — the compliant way to reach a
  * protected session.
  *
- * `BUILTIN_PROTECT` is a one-way hard boundary: nothing can be *pushed* into
- * those sessions (and their descendants), which is exactly what protects the
- * schema line. The pilot's D1 showed the cost of that boundary without an
+ * The `protect` list (collab.json / options; the built-in list is currently
+ * empty) is a one-way hard boundary: nothing can be *pushed* into those
+ * sessions (and their descendants), which is exactly what protects the schema line. The pilot's D1 showed the cost of that boundary without an
  * alternative: a legitimate cross-line request could only degrade into
  * "broadcast → spawned explore → BLOCKED".
  *

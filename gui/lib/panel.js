@@ -155,6 +155,7 @@ function buildSessionTree(sessions) {
   }
   for (const siblings of childrenOf.values()) siblings.sort(compareSessions);
 
+
   /** @type {Set<string>} */
   const visited = new Set();
   /** @param {any} session @param {number} depth */
@@ -1008,6 +1009,12 @@ function spawnRow(child, t, keyPrefix, keySuffix) {
  *     expanded: boolean,
  *     descendants: number,
  *     onToggle: () => void
+ *   },
+ *   protect?: {
+ *     armed?: boolean,
+ *     disabled?: boolean,
+ *     help?: string,
+ *     onPress?: () => void
  *   }
  * }} opts
  */
@@ -1086,12 +1093,29 @@ function sessionRowNode(session, opts) {
       sessionBadges(session, t)
     )
   );
+  const protect = opts.protect || null;
+  const protectButton = protect
+    ? ui.button({
+        key: `session-protect:${session.sid}`,
+        text: protect.armed
+          ? `${t('action.armed')} ${t(session.protected ? 'action.unprotect' : 'action.protect')}`
+          : t(session.protected ? 'action.unprotect' : 'action.protect'),
+        variant: 'neutral',
+        size: 'small',
+        disabled: Boolean(protect.disabled),
+        help: protect.help,
+        onPress: () => {
+          if (typeof protect.onPress === 'function') protect.onPress();
+        }
+      })
+    : null;
   const meta = ui.row(
-    { key: 'session-meta', gap: 6, align: 'center' },
+    { key: 'session-meta', gap: 6, align: 'center', wrap: true },
     kids(
       ui.badge({ key: 'session-agent', text: String(session.agent ?? ''), variant: 'neutral' }),
       sidBox,
-      contractBadgeNode(session.contract)
+      contractBadgeNode(session.contract),
+      protectButton
     )
   );
   const dot = ui.box({
@@ -1244,6 +1268,11 @@ function sessionRowDescriptor(session, opts) {
       Boolean(session.busy),
       Boolean(session.archived),
       Boolean(session.protected),
+      Boolean(session.protectedDirect),
+      opts.protect
+        ? [Boolean(opts.protect.armed), opts.protect.disabled, opts.protect.help]
+        : null,
+      opts.actionVersion ?? null,
       session.frozen
         ? [session.frozen.scope, session.frozen.until, session.frozen.reason]
         : null,
@@ -1288,6 +1317,27 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current, action
   const slots = deps && deps.slots ? deps.slots : undefined;
   const canBulkWrite = actionsOn && Boolean(slots) && typeof slots.archiveChildren === 'function';
   const canHandoffWrite = actionsOn && Boolean(slots) && typeof slots.handoffArchive === 'function';
+  const canProtectWrite = actionsOn && Boolean(slots) && typeof slots.protectSession === 'function';
+  /** @param {any} session */
+  const protectOpts = session => {
+    if (!canProtectWrite) return null;
+    const sid = String(session.sid);
+    const isProtected = Boolean(session.protected);
+    const isDirect = Boolean(session.protectedDirect);
+    const inherited = isProtected && !isDirect;
+    const armed = Boolean(
+      actionUi.armed &&
+        actionUi.armed.sid === sid &&
+        (actionUi.armed.id === 'protect' || actionUi.armed.id === 'unprotect')
+    );
+    return {
+      armed,
+      disabled: inherited || actionUi.busy !== null,
+      help: inherited ? t('action.protectInherited') : `${t(isProtected ? 'action.unprotect' : 'action.protect')} · ${sid}`,
+      onPress: () => slots.protectSession(sid, !isProtected)
+    };
+  };
+
   /** @type {Array<{ key: string, version: string, build: () => any }>} */
   const rows = [];
   const selected = state && state.selected ? String(state.selected) : '';
@@ -1371,6 +1421,8 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current, action
             store,
             locale,
             onSelect: () => state.select(sid),
+            protect: protectOpts(node.session),
+            actionVersion: canProtectWrite ? sidebarActionVersion(deps, sid, actionUi) : null,
             tree: {
               depth: node.depth,
               hasChildren,
@@ -1403,7 +1455,11 @@ function sidebarRows(deps, board, visibleGroups, orphans, state, current, action
               ctx,
               store,
               locale,
-              onSelect: () => state.select(session.sid)
+              onSelect: () => state.select(session.sid),
+              protect: protectOpts(session),
+              actionVersion: canProtectWrite
+                ? sidebarActionVersion(deps, String(session.sid), actionUi)
+                : null
             })
           );
         }
@@ -1877,6 +1933,7 @@ function detailVersion(session, current, narrow, selectedWorkspace, ctx, slotVer
     Boolean(session.busy),
     Boolean(session.archived),
     Boolean(session.protected),
+    Boolean(session.protectedDirect),
     session.frozen
       ? [session.frozen.scope, session.frozen.until, session.frozen.reason]
       : null,

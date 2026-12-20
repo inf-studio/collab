@@ -441,7 +441,8 @@ const protectedSnap = {
   at: now,
   reachable: true,
   sessions: [
-    { sid: 'ses_prot', title: 'protected', agent: 'build', busy: false, workspace: wsA, protected: true },
+    { sid: 'ses_prot', title: 'protected', agent: 'build', busy: false, workspace: wsA, protected: true, protectedDirect: true },
+    { sid: 'ses_inherit', title: 'inherited', agent: 'build', busy: false, workspace: wsA, protected: true },
     { sid: 'ses_plain', title: 'plain', agent: 'build', busy: false, workspace: wsA }
   ],
   locks: [],
@@ -451,12 +452,19 @@ const protectedSnap = {
 const protectedBoard = buildBoard(protectedSnap, [], now);
 const protectedRows = new Map(protectedBoard.flatMap(group => group.sessions).map(row => [row.sid, row]));
 expect(
-  'BD protected is passed through only when true (unprotected rows keep the old board JSON shape)',
+  'BD protected/protectedDirect are passed through only when true (unprotected rows keep the old board JSON shape)',
   protectedRows.get('ses_prot')?.protected === true &&
+    protectedRows.get('ses_prot')?.protectedDirect === true &&
+    protectedRows.get('ses_inherit')?.protected === true &&
+    !Object.prototype.hasOwnProperty.call(protectedRows.get('ses_inherit'), 'protectedDirect') &&
     !Object.prototype.hasOwnProperty.call(protectedRows.get('ses_plain'), 'protected') &&
-    !Object.prototype.hasOwnProperty.call(oldSession, 'protected'),
+    !Object.prototype.hasOwnProperty.call(protectedRows.get('ses_plain'), 'protectedDirect') &&
+    !Object.prototype.hasOwnProperty.call(oldSession, 'protected') &&
+    !Object.prototype.hasOwnProperty.call(oldSession, 'protectedDirect'),
   JSON.stringify({
     protected: protectedRows.get('ses_prot')?.protected,
+    protectedDirect: protectedRows.get('ses_prot')?.protectedDirect,
+    inheritDirectHasKey: Object.prototype.hasOwnProperty.call(protectedRows.get('ses_inherit'), 'protectedDirect'),
     plainHasKey: Object.prototype.hasOwnProperty.call(protectedRows.get('ses_plain'), 'protected')
   })
 );

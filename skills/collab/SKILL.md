@@ -1,6 +1,6 @@
 ---
 name: collab
-description: 当需要在 OpenCode 会话之间派活或交接时使用——同一工作区的多个会话互相接手，或跨工作区（如 muke-interface / std-ui）把提案交给对端实施。覆盖 collab_* 二十九个工具的选路、交接包模板、匹配分与原子领取、会话级权限补丁与 agent 升降级、protected 护栏、送达确认（admitted/seen）与受限重发、即时状态回执（collab_status，只读非阻塞）、thread 聚合（collab_threads，列一个 target 的全部未闭环 thread）、加急催办（collab_escalate，delivery=steer）、临时冻结（collab_freeze，会话/工作区/一单，可逆可过期）、看板动作行（加急/冻结/解冻/归档四个需确认的写动作 + append-only 审计）、自动感知提示（context 尾部一行「本工作区候选 N · 其它工作区候选 M」+ 承接方两行协议头）、交接对接人（origin，转发链不再丢链头）、结构化 BLOCKED（blocked：需要对方/已排除/最小判别）、契约决策记录（collab_decisions：退出码/事件型/断言口径这类决定写进交接记录，只读可拉取）、闭环后追加（collab_followup + 提案文件）、受保护目标请求队列（collab_request_owner）、spawn 会话自动归档（collab_archive，归档≠删除）、缺陷自上报与挂起监控（collab_report / collab-triage）、会话契约（collab_mission / collab_progress / collab_todo：主线锚、证据门槛、挂起必须给 wakeWhen）与每轮四段注入（[mission]/[todo]/[drift]/[progress]，≤12 行、不写 injected[]），漂移三选一（resume/block/done）与挂起唤醒（wakeWhen reply/decision/time/manual，24h 兜底转 drifted），接单前模型表态（collab_accept 的 scopeCheck + 审计）、事实账本（collab_fact：settle/retract/invalidate/list，证据等级 measured/inferred/relayed/unknown，三态 fresh/stale/conflict，[settled]/[retracted]/[未标注]/[基线未知]/[stale]/[glossary] 注入，在途 todo 标 staleWork）、决策账本与角色（collab_decide：open/answer/supersede/list，key 是 threadID 或 bid，owner 独占 answer、提问方为当事人，同问去重、手工 open ≤3（conflict 单独配额），conflict 自动开决策且该 thread/bid 只读（任一方可 supersede，24h 自动解除），静态 [role:…] 并入 [mission]、[decide] 一行，decision:<key>#D# 单一 resolver）、人类决策清单（collab_decision_inbox：只读聚合全部 open 决策、最老在上、冲突 TTL，看板顶部计数，点行只跳会话）、投递节奏（0.9.6：非紧急消息 2 分钟窗口合并为一条 items[]，escalate/blocked/protected/交接单/force 直通，无增量不发只记 noopCount，定时器 unref + context 每轮补投），以及常见排障（npm scope 大小写、location.directory、allowWrite、热重载、重复插件 id）。
+description: 当需要在 OpenCode 会话之间派活或交接时使用——同一工作区的多个会话互相接手，或跨工作区（如 muke-interface / std-ui）把提案交给对端实施。覆盖 collab_* 二十九个工具的选路、交接包模板、匹配分与原子领取、会话级权限补丁与 agent 升降级、protected 护栏、送达确认（admitted/seen）与受限重发、即时状态回执（collab_status，只读非阻塞）、thread 聚合（collab_threads，列一个 target 的全部未闭环 thread）、加急催办（collab_escalate，delivery=steer）、临时冻结（collab_freeze，会话/工作区/一单，可逆可过期）、看板动作行（加急/冻结/解冻/归档/保护/解除保护需确认的写动作 + append-only 审计）、自动感知提示（context 尾部一行「本工作区候选 N · 其它工作区候选 M」+ 承接方两行协议头）、交接对接人（origin，转发链不再丢链头）、结构化 BLOCKED（blocked：需要对方/已排除/最小判别）、契约决策记录（collab_decisions：退出码/事件型/断言口径这类决定写进交接记录，只读可拉取）、闭环后追加（collab_followup + 提案文件）、受保护目标请求队列（collab_request_owner）、spawn 会话自动归档（collab_archive，归档≠删除）、缺陷自上报与挂起监控（collab_report / collab-triage）、会话契约（collab_mission / collab_progress / collab_todo：主线锚、证据门槛、挂起必须给 wakeWhen）与每轮四段注入（[mission]/[todo]/[drift]/[progress]，≤12 行、不写 injected[]），漂移三选一（resume/block/done）与挂起唤醒（wakeWhen reply/decision/time/manual，24h 兜底转 drifted），接单前模型表态（collab_accept 的 scopeCheck + 审计）、事实账本（collab_fact：settle/retract/invalidate/list，证据等级 measured/inferred/relayed/unknown，三态 fresh/stale/conflict，[settled]/[retracted]/[未标注]/[基线未知]/[stale]/[glossary] 注入，在途 todo 标 staleWork）、决策账本与角色（collab_decide：open/answer/supersede/list，key 是 threadID 或 bid，owner 独占 answer、提问方为当事人，同问去重、手工 open ≤3（conflict 单独配额），conflict 自动开决策且该 thread/bid 只读（任一方可 supersede，24h 自动解除），静态 [role:…] 并入 [mission]、[decide] 一行，decision:<key>#D# 单一 resolver）、人类决策清单（collab_decision_inbox：只读聚合全部 open 决策、最老在上、冲突 TTL，看板顶部计数，点行只跳会话）、投递节奏（0.9.6：非紧急消息 2 分钟窗口合并为一条 items[]，escalate/blocked/protected/交接单/force 直通，无增量不发只记 noopCount，定时器 unref + context 每轮补投），以及常见排障（npm scope 大小写、location.directory、allowWrite、热重载、重复插件 id）。
 ---
 
 # collab：会话间派活与交接
@@ -83,9 +83,10 @@ collab_fact { action:"invalidate", since:"F1", confirm:true }
 > 0.8.0 起 GUI 是**主从布局**：左列表点行 = 单选（`›`），右详情显示标题/agent/完整 sid/徽标 + 锁/交接/
 > 队列/`↳`。窄窗口回落单栏并给「← 返回列表」。选中是本地状态，2 s 轮询
 > 不会重置；会话离开快照才清空并提示。TUI 仍是树 + `j`/`k` 选中后下方 3–5 行详情，`esc` 清除。
-> 0.8.0 动作行（`board2-actions`，仅 Desktop 面板）：右详情四个按钮 `加急` / `冻结` / `解冻` / `归档`，
+> 0.8.0 动作行（`board2-actions`，仅 Desktop 面板；0.11.2 起加保护/解除保护）：右详情按钮 `加急` / `冻结` / `解冻` / `归档` / `保护`/`解除保护`（会话行另有小按钮），
 > 每次点击**先确认**（有 `ctx.dialogs` 就弹窗；没有则「再点一次」）再调
-> `collab.state.escalate|freeze|unfreeze|archive`，结果只弹 toast，成功后刷新一次快照。
+> `collab.state.escalate|freeze|unfreeze|archive|protect|unprotect`，结果只弹 toast，成功后刷新一次快照。
+> 保护/解除保护只改 `collab.json` 的 `protect`（继承/options 来源禁用解除并说明；内置硬名单已清空）。
 > 服务端复用工具同一份 core（protected 拒绝、只读 agent 降级 queue、冻结优先、protected 不归档），
 > 每次调用追加一行 `~/.config/opencode/collab-audit.jsonl`（成功/失败都写；只追加不轮转）。
 > `collab.json` 的 `boardActions:false` 只隐藏动作行（RPC 仍可调）。TUI 与所有读取视图仍然零写。
@@ -146,7 +147,7 @@ state/receipt、不重开 bid**——想补内容就写文件，不要试图再 
 
 ## 一点六、受保护目标只能「排队」，不能投递（0.4.0）
 
-`[protected]` / `[protected-child]`（schema 线等）**投递一律拒绝**，这是单向硬边界，不要试图绕过
+`[protected]` / `[protected-child]`（由 `collab.json` 的 `protect` / `options.protect` 与父会话血缘派生）**投递一律拒绝**，这是单向硬边界，不要试图绕过
 （换 target / 中转 / 让第三方转发 都不行）。要给 owner 送请求，只有一条路：
 
 ```text
@@ -748,7 +749,7 @@ collab_send { target:"ses_…", kind:"note", threadID:"t_…", text:"…", factI
 
 ## 六、硬约束
 
-1. 不向 `[protected]` / `[protected-child]` 投递或改权限（内置硬名单含 schema 线与原会话）。
+1. 不向 `[protected]` / `[protected-child]` 投递或改权限（保护名单由 `collab.json` 的 `protect`（+ `options.protect`）与侧栏「保护/解除保护」管理；内置硬名单已清空，0.11.2 起）。
 2. 不打断：默认 `queue`；`steer` 仅显式；插件不提供 `interrupt`。
 3. 不删除任何会话；自建会话也留给 owner 处置。
 4. 跨工作区只写 `docs/issues/**`；对端 git 一律只读。

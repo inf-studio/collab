@@ -2717,6 +2717,161 @@ console.log('\n5. stable rows (key / version) + memoized detail');
   );
 }
 
+/* ------------------------------------------ 5. sidebar protect/unprotect buttons */
+{
+  const protectSnap = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_plain', title: 'Plain', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_plain_child', title: 'Plain child', agent: 'build', busy: false, workspace: '/data/project/alpha', parent: 'ses_plain' },
+      { sid: 'ses_direct', title: 'Direct protected', agent: 'build', busy: false, workspace: '/data/project/alpha', protected: true, protectedDirect: true },
+      { sid: 'ses_inh', title: 'Inherited protected', agent: 'explore', busy: false, workspace: '/data/project/alpha', protected: true }
+    ],
+    locks: [],
+    handoffs: [],
+    queue: []
+  };
+  const makeSlots = state => {
+    const calls = { protect: [] };
+    return {
+      calls,
+      slots: {
+        protectSession: (sid, enable) => calls.protect.push({ sid, enable }),
+        actionUi: () => state,
+        sidebarVersion: scope =>
+          json([
+            String(scope),
+            state.busy,
+            state.armed && state.armed.sid === scope ? state.armed : null,
+            state.enabled
+          ])
+      }
+    };
+  };
+  const state = { busy: null, armed: null, enabled: true };
+  const { slots, calls } = makeSlots(state);
+  const env = makePanelEnv({ snapshot: protectSnap, slots });
+  const rendered = renderEnv(env, WIDE);
+  press(findByKey(findByKey(rendered.root, 'session-row:ses_plain'), 'session-tree-toggle'));
+  const expanded = renderEnv(env, WIDE);
+  const plainBtn = findByKey(expanded.root, 'session-protect:ses_plain');
+  const directBtn = findByKey(expanded.root, 'session-protect:ses_direct');
+  const inhBtn = findByKey(expanded.root, 'session-protect:ses_inh');
+  expect(
+    'session rows render Protect / Unprotect / disabled inherited-Unprotect small buttons',
+    plainBtn?.props?.text === 'Protect' &&
+      plainBtn?.props?.disabled === false &&
+      directBtn?.props?.text === 'Unprotect' &&
+      directBtn?.props?.disabled === false &&
+      inhBtn?.props?.text === 'Unprotect' &&
+      inhBtn?.props?.disabled === true &&
+      inhBtn?.props?.help ===
+        'Protected through a parent session or options — cannot unprotect from the sidebar',
+    json({ plain: plainBtn?.props, direct: directBtn?.props, inh: inhBtn?.props })
+  );
+  press(plainBtn);
+  const afterProtectClick = renderEnv(env, WIDE);
+  expect(
+    'pressing the parent row Protect button calls protectSession(sid, true) without selecting or collapsing its expanded tree',
+    json(calls.protect) === json([{ sid: 'ses_plain', enable: true }]) &&
+      env.state.selected === null &&
+      env.state.isExpanded('tree:ses_plain') === true &&
+      findByKey(afterProtectClick.root, 'session-row:ses_plain_child') !== undefined &&
+      findByKey(afterProtectClick.root, 'session-row:ses_plain')?.props?.selected === false,
+    json({
+      calls: calls.protect,
+      selected: env.state.selected,
+      expanded: env.state.isExpanded('tree:ses_plain'),
+      childVisible: findByKey(afterProtectClick.root, 'session-row:ses_plain_child') !== undefined
+    })
+  );
+  press(directBtn);
+  expect(
+    'pressing a direct protected row Unprotect button calls protectSession(sid, false)',
+    json(calls.protect.at(-1)) === json({ sid: 'ses_direct', enable: false }),
+    json(calls.protect)
+  );
+
+  // Stable rows: identical poll stable; arming one row changes only that row.
+  const before = renderEnv(env, WIDE);
+  const beforeSidebar = sidebarOf(before.eachCalls);
+  env.store.set({ data: clone(protectSnap), at: NOW + 2000 });
+  const same = renderEnv(env, WIDE);
+  const sameSidebar = sidebarOf(same.eachCalls);
+  expect(
+    'identical protect snapshot poll keeps every sidebar key/version stable',
+    json(beforeSidebar.keys) === json(sameSidebar.keys) &&
+      json(beforeSidebar.versions) === json(sameSidebar.versions),
+    `${sameSidebar.keys.length} keys`
+  );
+  state.armed = { id: 'protect', sid: 'ses_plain', kind: 'session' };
+  const armed = renderEnv(env, WIDE);
+  const armedSidebar = sidebarOf(armed.eachCalls);
+  const changedRows = beforeSidebar.keys.filter((key, index) => {
+    const at = armedSidebar.keys.indexOf(key);
+    return at >= 0 && armedSidebar.versions[at] !== beforeSidebar.versions[index];
+  });
+  expect(
+    'arming Protect on one session row rebuilds only that row and shows the armed label',
+    json(changedRows) === json(['session:ses_plain']) &&
+      findByKey(armed.root, 'session-protect:ses_plain')?.props?.text === 'Click again: Protect' &&
+      findByKey(armed.root, 'session-protect:ses_direct')?.props?.text === 'Unprotect',
+    json(changedRows)
+  );
+  state.armed = null;
+
+  // protectedDirect flip rebuilds only that row and toggles the button state.
+  const flipped = clone(protectSnap);
+  flipped.sessions.find(session => session.sid === 'ses_direct').protectedDirect = false;
+  env.store.set({ data: flipped, at: NOW + 4000 });
+  const directOff = renderEnv(env, WIDE);
+  const directOffSidebar = sidebarOf(directOff.eachCalls);
+  const changedFlip = beforeSidebar.keys.filter((key, index) => {
+    const at = directOffSidebar.keys.indexOf(key);
+    return at >= 0 && directOffSidebar.versions[at] !== beforeSidebar.versions[index];
+  });
+  expect(
+    'flipping protectedDirect rebuilds only that session row and disables its Unprotect button',
+    json(changedFlip) === json(['session:ses_direct']) &&
+      findByKey(directOff.root, 'session-protect:ses_direct')?.props?.disabled === true,
+    json(changedFlip)
+  );
+
+  // actions:false hides every row protect button (and keeps read-only rows).
+  const offSnap = clone(protectSnap);
+  offSnap.actions = false;
+  const offEnv = makePanelEnv({ snapshot: offSnap, slots });
+  const offRendered = renderEnv(offEnv, WIDE);
+  expect(
+    'actions:false hides all sidebar protect/unprotect buttons',
+    !findByKey(offRendered.root, 'session-protect:ses_plain') &&
+      !findByKey(offRendered.root, 'session-protect:ses_direct') &&
+      !findByKey(offRendered.root, 'session-protect:ses_inh'),
+    'actions off'
+  );
+
+  // zh labels.
+  const zhState = { busy: null, armed: null, enabled: true };
+  const zhSlots = makeSlots(zhState);
+  const zhEnv = makePanelEnv({ snapshot: protectSnap, slots: zhSlots.slots, locale: 'zh' });
+  const zhRendered = renderEnv(zhEnv, WIDE);
+  expect(
+    'zh locale renders 保护 / 解除保护 / inherited help from the catalog',
+    findByKey(zhRendered.root, 'session-protect:ses_plain')?.props?.text === '保护' &&
+      findByKey(zhRendered.root, 'session-protect:ses_direct')?.props?.text === '解除保护' &&
+      findByKey(zhRendered.root, 'session-protect:ses_inh')?.props?.help ===
+        '受父会话继承或 options 保护，不能在侧栏解除',
+    json({
+      plain: findByKey(zhRendered.root, 'session-protect:ses_plain')?.props?.text,
+      direct: findByKey(zhRendered.root, 'session-protect:ses_direct')?.props?.text,
+      help: findByKey(zhRendered.root, 'session-protect:ses_inh')?.props?.help
+    })
+  );
+}
+
 /* ------------------------------------------------------------------ summary */
 
 const failed = checks.filter(check => !check.ok);

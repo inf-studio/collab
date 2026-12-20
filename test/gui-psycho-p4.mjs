@@ -1197,12 +1197,14 @@ function actionButtons(root) {
   const env = actionEnv({ dialog });
   const root = env.render();
   expect(
-    'renders the four action buttons in fixed order (escalate/freeze/unfreeze/archive) with labels',
-    json(actionButtons(root)) === json(['escalate', 'freeze', 'unfreeze', 'archive']) &&
+    'renders the four action buttons in fixed order plus the protect button (escalate/freeze/unfreeze/archive/protect) with labels',
+    json(actionButtons(root)) === json(['escalate', 'freeze', 'unfreeze', 'archive', 'protect']) &&
       actionButton(root, 'escalate').props.text === 'Escalate' &&
       actionButton(root, 'archive').props.text === 'Archive' &&
       actionButton(root, 'archive').props.variant === 'danger' &&
       actionButton(root, 'escalate').props.variant === 'neutral' &&
+      actionButton(root, 'protect').props.text === 'Protect' &&
+      actionButton(root, 'protect').props.disabled === false &&
       findByKey(root, 'actions-row')?.props.help === 'Actions (each asks first)',
     json(actionButtons(root))
   );
@@ -1650,6 +1652,251 @@ function actionButtons(root) {
   );
 }
 
+/* --------------------------------------------- 2a2. protect/unprotect row */
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({ dialog });
+  const startCalls = env.rpcCalls.length;
+  const startLoads = env.loads();
+
+  // Unprotected → Protect button; confirm → collab.state.protect → toast + refresh.
+  const plainRoot = env.render({ sid: 'ses_beta', title: 'Beta' });
+  const protectBtn = actionButton(plainRoot, 'protect');
+  expect(
+    'unprotected session: action row shows an enabled Protect button (key action:protect)',
+    protectBtn?.props?.text === 'Protect' &&
+      protectBtn?.props?.disabled === false &&
+      protectBtn?.props?.key === 'action:protect' &&
+      !actionButton(plainRoot, 'unprotect'),
+    json(protectBtn?.props)
+  );
+  press(protectBtn);
+  await flush();
+  const protectConfirm = env.dialog.calls.at(-1);
+  expect(
+    'Protect confirms with title/desc/confirmLabel (non-destructive) and calls collab.state.protect',
+    protectConfirm?.kind === 'confirm' &&
+      protectConfirm.opts.title === 'Protect ses_beta?' &&
+      /collab\.json protect/.test(protectConfirm.opts.body) &&
+      protectConfirm.opts.confirmLabel === 'Protect' &&
+      protectConfirm.opts.destructive === false &&
+      env.rpcCalls.length === startCalls + 1 &&
+      env.rpcCalls.at(-1).rpcId === 'collab.state' &&
+      env.rpcCalls.at(-1).method === 'protect' &&
+      json(env.rpcCalls.at(-1).input) === json({ target: 'ses_beta', session: 'ses_alpha' }),
+    json({ confirm: protectConfirm?.opts, call: env.rpcCalls.at(-1) })
+  );
+  expect(
+    'Protect success shows a success toast with detail and refreshes once',
+    env.toasts.at(-1)?.title === 'Protect done' &&
+      env.toasts.at(-1)?.description === 'protect ok → ses_beta' &&
+      env.toasts.at(-1)?.variant === 'success' &&
+      env.loads() === startLoads + 1,
+    json({ toast: env.toasts.at(-1), loads: env.loads() })
+  );
+
+  // Protected directly → Unprotect button enabled (archive still disabled).
+  const directRoot = env.render({ sid: 'ses_beta', title: 'Beta', protected: true, protectedDirect: true });
+  const unprotectBtn = actionButton(directRoot, 'unprotect');
+  expect(
+    'directly protected session: shows enabled Unprotect + disabled Archive; no Protect button',
+    unprotectBtn?.props?.text === 'Unprotect' &&
+      unprotectBtn?.props?.disabled === false &&
+      actionButton(directRoot, 'archive')?.props?.disabled === true &&
+      !actionButton(directRoot, 'protect'),
+    json({ unprotect: unprotectBtn?.props, archive: actionButton(directRoot, 'archive')?.props })
+  );
+  env.dialog.calls.length = 0;
+  press(unprotectBtn);
+  await flush();
+  const unprotectConfirm = env.dialog.calls.at(-1);
+  expect(
+    'Unprotect confirms non-destructively and calls collab.state.unprotect',
+    unprotectConfirm?.opts?.title === 'Unprotect ses_beta?' &&
+      unprotectConfirm?.opts?.confirmLabel === 'Unprotect' &&
+      unprotectConfirm?.opts?.destructive === false &&
+      env.rpcCalls.at(-1).method === 'unprotect' &&
+      json(env.rpcCalls.at(-1).input) === json({ target: 'ses_beta', session: 'ses_alpha' }) &&
+      env.toasts.at(-1)?.title === 'Unprotect done' &&
+      env.loads() === startLoads + 2,
+    json({ confirm: unprotectConfirm?.opts, call: env.rpcCalls.at(-1), toast: env.toasts.at(-1) })
+  );
+
+  // Inherited / options-protected → Unprotect disabled with help, defensive press refuses.
+  const inheritedRoot = env.render({ sid: 'ses_beta', title: 'Beta', protected: true });
+  const inheritedBtn = actionButton(inheritedRoot, 'unprotect');
+  const callsBefore = env.rpcCalls.length;
+  const dialogsBefore = env.dialog.calls.length;
+  const loadsBefore = env.loads();
+  expect(
+    'lineage/options-protected session: Unprotect is disabled with the inherited help',
+    inheritedBtn?.props?.disabled === true &&
+      inheritedBtn?.props?.help ===
+        'Protected through a parent session or options — cannot unprotect from the sidebar',
+    json(inheritedBtn?.props)
+  );
+  press(inheritedBtn);
+  await flush();
+  expect(
+    'pressing disabled inherited Unprotect sends no dialog/RPC/refresh and shows the help as error toast',
+    env.rpcCalls.length === callsBefore &&
+      env.dialog.calls.length === dialogsBefore &&
+      env.loads() === loadsBefore &&
+      env.toasts.at(-1)?.title === 'Unprotect' &&
+      env.toasts.at(-1)?.description ===
+        'Protected through a parent session or options — cannot unprotect from the sidebar' &&
+      env.toasts.at(-1)?.variant === 'error',
+    json(env.toasts.at(-1))
+  );
+
+  // Defensive direct run('unprotect', sid) on a snapshot-inherited session.
+  const inheritedSnap = graphSnapshot();
+  inheritedSnap.sessions.push({
+    sid: 'ses_inherit_snap',
+    title: 'Inherited',
+    agent: 'build',
+    busy: false,
+    workspace: '/data/project/alpha',
+    protected: true
+  });
+  const directInheritedEnv = actionEnv({ dialog: createDialogDouble(), snapshot: inheritedSnap });
+  await directInheritedEnv.actions.run('unprotect', 'ses_inherit_snap');
+  await flush();
+  expect(
+    'run("unprotect", sid) defensively refuses a snapshot-inherited session without RPC',
+    directInheritedEnv.rpcCalls.length === 0 &&
+      directInheritedEnv.loads() === 0 &&
+      directInheritedEnv.toasts.at(-1)?.variant === 'error',
+    json({ rpc: directInheritedEnv.rpcCalls, toast: directInheritedEnv.toasts.at(-1) })
+  );
+}
+
+// --- protect cancel / failure / no-dialog two-click / busy / actions:false
+{
+  const dialog = createDialogDouble();
+  dialog.confirm = false;
+  const env = actionEnv({ dialog });
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'protect'));
+  await flush();
+  expect(
+    'cancelling Protect writes nothing, toasts nothing and does not refresh',
+    env.rpcCalls.length === 0 && env.toasts.length === 0 && env.loads() === 0,
+    json({ rpc: env.rpcCalls, toasts: env.toasts })
+  );
+}
+
+{
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) =>
+      okResponse({ ok: false, action: method, target: input.target, detail: '配置不可写' })
+  });
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'protect'));
+  await flush();
+  expect(
+    'a refused Protect shows an error toast with the server detail and does not refresh',
+    env.toasts.at(-1)?.title === 'Protect failed' &&
+      env.toasts.at(-1)?.description === '配置不可写' &&
+      env.toasts.at(-1)?.variant === 'error' &&
+      env.loads() === 0,
+    json(env.toasts.at(-1))
+  );
+}
+
+{
+  const env = actionEnv({ dialog: null });
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'protect'));
+  await flush();
+  expect(
+    'without a dialog the first Protect click only arms (action+sid key, 0 writes)',
+    env.rpcCalls.length === 0 &&
+      json(env.actions.armed) === json({ id: 'protect', sid: 'ses_beta', kind: 'session' }) &&
+      env.toasts.at(-1)?.title === 'Protect' &&
+      env.toasts.at(-1)?.variant === 'default',
+    json({ armed: env.actions.armed, toast: env.toasts.at(-1) })
+  );
+  const armedRoot = env.render({ sid: 'ses_beta' });
+  expect(
+    'the armed Protect button label reads `Click again: Protect`',
+    actionButton(armedRoot, 'protect')?.props?.text === 'Click again: Protect',
+    actionButton(armedRoot, 'protect')?.props?.text
+  );
+  press(actionButton(armedRoot, 'protect'));
+  await flush();
+  expect(
+    'the second Protect click executes collab.state.protect for the captured sid',
+    env.rpcCalls.length === 1 &&
+      env.rpcCalls[0].method === 'protect' &&
+      json(env.rpcCalls[0].input) === json({ target: 'ses_beta', session: 'ses_alpha' }) &&
+      env.actions.armed === null,
+    json(env.rpcCalls[0])
+  );
+  // Unprotect arm is a separate key (protect arm cannot execute unprotect).
+  env.rpcCalls.length = 0;
+  const env2 = actionEnv({ dialog: null });
+  press(actionButton(env2.render({ sid: 'ses_beta', protected: true, protectedDirect: true }), 'unprotect'));
+  await flush();
+  expect(
+    'without a dialog the first Unprotect click only arms (id=unprotect, 0 writes)',
+    env2.rpcCalls.length === 0 &&
+      json(env2.actions.armed) === json({ id: 'unprotect', sid: 'ses_beta', kind: 'session' }),
+    json(env2.actions.armed)
+  );
+  press(actionButton(env2.render({ sid: 'ses_beta', protected: true, protectedDirect: true }), 'unprotect'));
+  await flush();
+  expect(
+    'the second Unprotect click executes collab.state.unprotect',
+    env2.rpcCalls.length === 1 &&
+      env2.rpcCalls[0].method === 'unprotect' &&
+      json(env2.rpcCalls[0].input) === json({ target: 'ses_beta', session: 'ses_alpha' }),
+    json(env2.rpcCalls[0])
+  );
+}
+
+{
+  const gate = deferred();
+  const dialog = createDialogDouble();
+  const env = actionEnv({
+    dialog,
+    rpc: async (rpcId, method, input) => {
+      await gate.promise;
+      return okResponse({ ok: true, action: method, target: input.target, detail: 'done' });
+    }
+  });
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'protect'));
+  await flush();
+  expect(
+    'while Protect is in flight, busy is set and the buttons are disabled',
+    env.actions.busy === 'protect' &&
+      actionButton(env.render({ sid: 'ses_beta' }), 'protect')?.props?.disabled === true &&
+      actionButton(env.render({ sid: 'ses_beta' }), 'archive')?.props?.disabled === true,
+    json({ busy: env.actions.busy })
+  );
+  press(actionButton(env.render({ sid: 'ses_beta' }), 'protect'));
+  await flush();
+  expect('a second Protect click while busy sends no RPC', env.rpcCalls.length === 1, `${env.rpcCalls.length}`);
+  gate.resolve();
+  await flush();
+  expect(
+    'after Protect finishes busy clears and the button is enabled',
+    env.actions.busy === null && actionButton(env.render({ sid: 'ses_beta' }), 'protect')?.props?.disabled === false,
+    json({ busy: env.actions.busy })
+  );
+}
+
+{
+  const env = actionEnv({ dialog: createDialogDouble() });
+  const vPlain = env.actions.version({ sid: 'ses_beta' });
+  const vProtected = env.actions.version({ sid: 'ses_beta', protected: true });
+  const vDirect = env.actions.version({ sid: 'ses_beta', protected: true, protectedDirect: true });
+  expect(
+    'action row version changes when protected/protectedDirect flags change',
+    vPlain !== vProtected && vProtected !== vDirect && vPlain !== vDirect,
+    json({ vPlain, vProtected, vDirect })
+  );
+}
+
 /* ==================================== 2b. HANDOFF + BATCH ARCHIVE ACTIONS == */
 
 console.log('\n2b. record-level handoff archive/restore + batch finished-child archive');
@@ -1981,16 +2228,18 @@ console.log('\n2b. record-level handoff archive/restore + batch finished-child a
   ];
   const first = env.actions.render({ view, props: {}, session, deps: {}, childTargets: children });
   expect(
-    'parent detail action row appends action:archive-children with count after the four fixed buttons',
-    json(actionButtons(first)) === json(['escalate', 'freeze', 'unfreeze', 'archive', 'archive-children']) &&
+    'parent detail action row appends action:archive-children with count after the four fixed buttons (protect last)',
+    json(actionButtons(first)) ===
+      json(['escalate', 'freeze', 'unfreeze', 'archive', 'archive-children', 'protect']) &&
       actionButton(first, 'archive-children').props.text === 'Archive finished children (2)' &&
       actionButton(first, 'archive-children').props.disabled === false,
     json(actionButtons(first))
   );
   const noChildren = env.actions.render({ view, props: {}, session, deps: {}, childTargets: [] });
   expect(
-    'no candidate descendants renders only the four fixed buttons (no archive-children)',
-    json(actionButtons(noChildren)) === json(['escalate', 'freeze', 'unfreeze', 'archive'])
+    'no candidate descendants renders the four fixed buttons + protect (no archive-children)',
+    json(actionButtons(noChildren)) ===
+      json(['escalate', 'freeze', 'unfreeze', 'archive', 'protect'])
   );
   const versionSame = env.actions.version(session, children);
   const versionFewer = env.actions.version(session, [children[0]]);
@@ -2110,9 +2359,10 @@ console.log('\n3. panel integration + stable-row memo across polls');
     json(childKeys2)
   );
   expect(
-    'panel renders the graph canvas and the four action buttons from the shared store',
+    'panel renders the graph canvas and the action buttons (four actions + protect) from the shared store',
     findByKey(second, 'graph-canvas') &&
-      actionButtons(second).length === 4 &&
+      actionButtons(second).length === 5 &&
+      actionButtons(second).includes('protect') &&
       String(findByKey(second, 'graph-legend')?.content).includes('session'),
     json(actionButtons(second))
   );
@@ -2482,6 +2732,342 @@ console.log('\n3. panel integration + stable-row memo across polls');
     json(archiveCalls4.map(call => call.input))
   );
   ctxWrap4.dispose();
+}
+
+/* ---------------------- 3e. protect/unprotect button via real init.js ---- */
+{
+  const fakeUi5 = createFakeUi();
+  const loader5 = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi5.ui
+    }
+  });
+  const i18n5 = createFakeI18n('en');
+  const toasts5 = [];
+  const dialogCalls5 = [];
+  const services5 = {
+    I18n: i18n5.service,
+    Layout: { OpenPanel: () => {}, PanelState: () => 'closed' },
+    Toast: { Show: spec => toasts5.push(spec) },
+    Tabs: { Open: () => 'tab_1' },
+    System: { CopyText: () => {} },
+    App: { Version: '2.6.4', Platform: 'linux' },
+    Dialog: {
+      ConfirmAsync: async opts => {
+        dialogCalls5.push({ kind: 'confirm', opts });
+        return true;
+      },
+      PromptAsync: async () => 'reason'
+    }
+  };
+  const snapshot5 = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_root_child', title: 'Root child', agent: 'explore', busy: false, workspace: '/data/project/alpha', parent: 'ses_root' },
+      { sid: 'ses_prot', title: 'Direct protected', agent: 'build', busy: false, workspace: '/data/project/alpha', protected: true, protectedDirect: true },
+      { sid: 'ses_inh', title: 'Inherited protected', agent: 'explore', busy: false, workspace: '/data/project/alpha', protected: true }
+    ],
+    locks: [],
+    queue: [],
+    handoffs: []
+  };
+  const routed5 = fakeSession('ses_root', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap5 = createFakeCtx({
+    session: routed5,
+    list: [routed5],
+    services: services5,
+    rpc: async (rpcId, method, input) => {
+      if (method === 'snapshot') return okResponse(snapshot5);
+      return okResponse({ ok: true, action: method, target: input.target, detail: `${method} ok` });
+    }
+  });
+  loader5.fromRoot('gui/init.js').setup(ctxWrap5.ctx);
+  await flush();
+  const panelSpec5 = ctxWrap5.registrations.find(item => item.kind === 'panel').spec;
+  const props5 = { sessionId: 'ses_root', placement: 'side', width: 900, height: 720 };
+  const view5 = createFakeView();
+  const render5 = () => {
+    fakeUi5.eachCalls.length = 0;
+    return panelSpec5.render(view5, props5);
+  };
+  const initial5 = render5();
+  press(findByKey(findByKey(initial5, 'session-row:ses_root'), 'session-tree-toggle'));
+  const expanded5 = render5();
+  const rootProtectBtn = findByKey(expanded5, 'session-protect:ses_root');
+  const directProtectBtn = findByKey(expanded5, 'session-protect:ses_prot');
+  const inheritedProtectBtn = findByKey(expanded5, 'session-protect:ses_inh');
+  expect(
+    'init panel session rows show Protect / Unprotect / disabled inherited-Unprotect small buttons',
+    rootProtectBtn?.props?.text === 'Protect' &&
+      rootProtectBtn?.props?.disabled === false &&
+      directProtectBtn?.props?.text === 'Unprotect' &&
+      directProtectBtn?.props?.disabled === false &&
+      inheritedProtectBtn?.props?.text === 'Unprotect' &&
+      inheritedProtectBtn?.props?.disabled === true &&
+      inheritedProtectBtn?.props?.help ===
+        'Protected through a parent session or options — cannot unprotect from the sidebar',
+    json({
+      root: rootProtectBtn?.props,
+      direct: directProtectBtn?.props,
+      inherited: inheritedProtectBtn?.props
+    })
+  );
+  // Clicking the row protect button must not change selection or collapse its
+  // expanded tree (real rendered state, not just the button callback).
+  press(rootProtectBtn);
+  await flush();
+  const protectCalls5 = ctxWrap5.serverService.calls.filter(call => call.method === 'protect');
+  const afterRowProtect5 = render5();
+  expect(
+    'real init row Protect press confirms, calls collab.state.protect, toasts, refreshes once, and keeps selection + expanded tree unchanged',
+    dialogCalls5.some(call => call.opts?.title === 'Protect ses_root?') &&
+      json(protectCalls5.map(call => call.input)) === json([{ target: 'ses_root', session: 'ses_root' }]) &&
+      toasts5.some(toast => toast.title === 'Protect done' && toast.variant === 'success') &&
+      ctxWrap5.serverService.calls.filter(call => call.method === 'snapshot').length >= 2 &&
+      findByKey(afterRowProtect5, 'session-row:ses_root')?.props?.selected === false &&
+      findByKey(afterRowProtect5, 'detail-header') === undefined &&
+      findByKey(afterRowProtect5, 'session-row:ses_root_child') !== undefined &&
+      collectText(findByKey(findByKey(afterRowProtect5, 'session-row:ses_root'), 'session-tree-toggle')).includes('▾'),
+    json({
+      selected: findByKey(afterRowProtect5, 'session-row:ses_root')?.props?.selected,
+      detailHeader: findByKey(afterRowProtect5, 'detail-header') !== undefined,
+      childVisible: findByKey(afterRowProtect5, 'session-row:ses_root_child') !== undefined,
+      calls: ctxWrap5.serverService.calls.map(call => [call.method, call.input]),
+      toasts: toasts5
+    })
+  );
+  // Select root and verify the detail action row has the protect button wired too.
+  press(findByKey(render5(), 'session-row:ses_root'));
+  const selected5 = render5();
+  const detailProtect5 = actionButton(selected5, 'protect');
+  expect(
+    'selected session detail action row includes action:protect wired through init.js',
+    detailProtect5?.props?.text === 'Protect' && detailProtect5?.props?.disabled === false,
+    json(detailProtect5?.props)
+  );
+  press(detailProtect5);
+  await flush();
+  expect(
+    'detail Protect press sends collab.state.protect for the selected session',
+    ctxWrap5.serverService.calls.filter(call => call.method === 'protect').length === 2,
+    json(ctxWrap5.serverService.calls.filter(call => call.method === 'protect').map(call => call.input))
+  );
+  ctxWrap5.dispose();
+}
+
+/* ---------- 3f. no-dialog protect/unprotect arm + unprotect E2E init ----- */
+{
+  const fakeUi6 = createFakeUi();
+  const loader6 = createLoader({
+    modules: {
+      '@opencode/plugin': { defineWindow: setup => ({ setup }) },
+      '@opencode/ui': fakeUi6.ui
+    }
+  });
+  const i18n6 = createFakeI18n('en');
+  const toasts6 = [];
+  const services6 = {
+    I18n: i18n6.service,
+    Layout: { OpenPanel: () => {}, PanelState: () => 'closed' },
+    Toast: { Show: spec => toasts6.push(spec) },
+    Tabs: { Open: () => 'tab_1' },
+    System: { CopyText: () => {} },
+    App: { Version: '2.6.4', Platform: 'linux' }
+    // no Dialog: the two-click arm fallback is the real path under test
+  };
+  let snapshot6 = {
+    at: NOW,
+    reachable: true,
+    actions: true,
+    index: { available: true },
+    sessions: [
+      { sid: 'ses_root', title: 'Root', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      { sid: 'ses_parent', title: 'Parent', agent: 'build', busy: false, workspace: '/data/project/alpha' },
+      {
+        sid: 'ses_kid',
+        title: 'Kid',
+        agent: 'explore',
+        busy: false,
+        workspace: '/data/project/alpha',
+        parent: 'ses_parent',
+        protected: true,
+        protectedDirect: true
+      },
+      { sid: 'ses_plain', title: 'Plain', agent: 'build', busy: false, workspace: '/data/project/alpha' }
+    ],
+    locks: [],
+    queue: [],
+    handoffs: []
+  };
+  const routed6 = fakeSession('ses_root', { serverId: 'srv', directory: '/data/project/alpha' });
+  const ctxWrap6 = createFakeCtx({
+    session: routed6,
+    list: [routed6],
+    services: services6,
+    rpc: async (rpcId, method, input) => {
+      if (method === 'snapshot') return okResponse(snapshot6);
+      if (method === 'unprotect' && snapshot6.sessions.some(session => session.sid === input.target)) {
+        snapshot6 = {
+          ...snapshot6,
+          at: snapshot6.at + 1000,
+          sessions: snapshot6.sessions.map(session => {
+            if (session.sid !== input.target) return session;
+            const next = { ...session };
+            delete next.protected;
+            delete next.protectedDirect;
+            return next;
+          })
+        };
+      }
+      return okResponse({
+        ok: true,
+        action: method,
+        target: input.target,
+        detail: `${method} ok → ${input.target}`
+      });
+    }
+  });
+  loader6.fromRoot('gui/init.js').setup(ctxWrap6.ctx);
+  await flush();
+  const panelSpec6 = ctxWrap6.registrations.find(item => item.kind === 'panel').spec;
+  const props6 = { sessionId: 'ses_root', placement: 'side', width: 900, height: 720 };
+  const view6 = createFakeView();
+  const sidebar6Of = calls =>
+    calls.find(call => call.keys.some(key => String(key).startsWith('workspace:')));
+  const render6 = () => {
+    fakeUi6.eachCalls.length = 0;
+    const root = panelSpec6.render(view6, props6);
+    return { root, sidebar: sidebar6Of(fakeUi6.eachCalls) };
+  };
+  const calls6 = method =>
+    ctxWrap6.serverService.calls.filter(call => call.rpcId === 'collab.state' && call.method === method);
+  const snapshotCalls6 = () => ctxWrap6.serverService.calls.filter(call => call.method === 'snapshot').length;
+  const changedRows6 = (before, after) =>
+    before.keys.filter((key, index) => {
+      const at = after.keys.indexOf(key);
+      return at >= 0 && after.versions[at] !== before.versions[index];
+    });
+
+  const initial6 = render6();
+  press(findByKey(findByKey(initial6.root, 'session-row:ses_parent'), 'session-tree-toggle'));
+  const expanded6 = render6();
+  expect(
+    'init E2E baseline: protected child shows badge/unprotect and is excluded from batch candidates',
+    findByKey(expanded6.root, 'badge:protected') !== undefined &&
+      findByKey(expanded6.root, 'session-protect:ses_kid')?.props?.text === 'Unprotect' &&
+      findByKey(expanded6.root, 'session-protect:ses_kid')?.props?.disabled === false &&
+      findByKey(expanded6.root, 'session-row:ses_kid') !== undefined &&
+      findByKey(expanded6.root, 'workspace-archive-children:/data/project/alpha') === undefined &&
+      findByKey(expanded6.root, 'archive-all-children') === undefined,
+    json({
+      kid: findByKey(expanded6.root, 'session-protect:ses_kid')?.props,
+      workspaceButton: findByKey(expanded6.root, 'workspace-archive-children:/data/project/alpha')?.props
+    })
+  );
+
+  // --- protect: no-dialog two-click arm; first click touches only that row.
+  const baselineProtect6 = render6();
+  press(findByKey(baselineProtect6.root, 'session-protect:ses_plain'));
+  await flush();
+  const armedProtect6 = render6();
+  expect(
+    'no-dialog first Protect row click changes only that row version, shows `Click again: Protect`, sends 0 RPC and keeps selection/tree',
+    json(changedRows6(baselineProtect6.sidebar, armedProtect6.sidebar)) === json(['session:ses_plain']) &&
+      findByKey(armedProtect6.root, 'session-protect:ses_plain')?.props?.text === 'Click again: Protect' &&
+      findByKey(armedProtect6.root, 'session-protect:ses_kid')?.props?.text === 'Unprotect' &&
+      calls6('protect').length === 0 &&
+      findByKey(armedProtect6.root, 'session-row:ses_plain')?.props?.selected === false &&
+      findByKey(armedProtect6.root, 'detail-header') === undefined &&
+      findByKey(armedProtect6.root, 'session-row:ses_kid') !== undefined &&
+      collectText(findByKey(findByKey(armedProtect6.root, 'session-row:ses_parent'), 'session-tree-toggle')).includes('▾'),
+    json({
+      changed: changedRows6(baselineProtect6.sidebar, armedProtect6.sidebar),
+      label: findByKey(armedProtect6.root, 'session-protect:ses_plain')?.props?.text,
+      protectCalls: calls6('protect').map(call => call.input)
+    })
+  );
+  const snapsBeforeProtectRun6 = snapshotCalls6();
+  press(findByKey(armedProtect6.root, 'session-protect:ses_plain'));
+  await flush();
+  expect(
+    'second Protect row click sends collab.state.protect {target, session}, clears the arm and refreshes once',
+    json(calls6('protect').map(call => call.input)) ===
+      json([{ target: 'ses_plain', session: 'ses_root' }]) &&
+      snapshotCalls6() === snapsBeforeProtectRun6 + 1 &&
+      findByKey(render6().root, 'session-protect:ses_plain')?.props?.text === 'Protect' &&
+      toasts6.some(toast => toast.title === 'Protect done' && toast.variant === 'success'),
+    json({
+      calls: calls6('protect').map(call => call.input),
+      snaps: snapshotCalls6() - snapsBeforeProtectRun6,
+      toasts: toasts6
+    })
+  );
+
+  // --- unprotect: same two-click arm, then E2E snapshot clears protected state.
+  const baselineUnprotect6 = render6();
+  press(findByKey(baselineUnprotect6.root, 'session-protect:ses_kid'));
+  await flush();
+  const armedUnprotect6 = render6();
+  expect(
+    'no-dialog first Unprotect row click changes only that row version, shows `Click again: Unprotect`, sends 0 RPC',
+    json(changedRows6(baselineUnprotect6.sidebar, armedUnprotect6.sidebar)) === json(['session:ses_kid']) &&
+      findByKey(armedUnprotect6.root, 'session-protect:ses_kid')?.props?.text === 'Click again: Unprotect' &&
+      findByKey(armedUnprotect6.root, 'session-protect:ses_plain')?.props?.text === 'Protect' &&
+      calls6('unprotect').length === 0 &&
+      findByKey(armedUnprotect6.root, 'session-row:ses_kid')?.props?.selected === false &&
+      findByKey(armedUnprotect6.root, 'session-row:ses_kid') !== undefined &&
+      collectText(findByKey(findByKey(armedUnprotect6.root, 'session-row:ses_parent'), 'session-tree-toggle')).includes('▾'),
+    json({
+      changed: changedRows6(baselineUnprotect6.sidebar, armedUnprotect6.sidebar),
+      label: findByKey(armedUnprotect6.root, 'session-protect:ses_kid')?.props?.text,
+      unprotectCalls: calls6('unprotect').map(call => call.input)
+    })
+  );
+  const snapsBeforeUnprotectRun6 = snapshotCalls6();
+  press(findByKey(armedUnprotect6.root, 'session-protect:ses_kid'));
+  await flush();
+  const afterUnprotect6 = render6();
+  const workspaceBtnAfter6 = findByKey(afterUnprotect6.root, 'workspace-archive-children:/data/project/alpha');
+  const globalBtnAfter6 = findByKey(afterUnprotect6.root, 'archive-all-children');
+  expect(
+    'unprotect refresh clears protected/protectedDirect -> badge gone, row shows Protect, batch archive candidates restored',
+    json(calls6('unprotect').map(call => call.input)) ===
+      json([{ target: 'ses_kid', session: 'ses_root' }]) &&
+      snapshotCalls6() === snapsBeforeUnprotectRun6 + 1 &&
+      findByKey(afterUnprotect6.root, 'badge:protected') === undefined &&
+      findByKey(afterUnprotect6.root, 'session-protect:ses_kid')?.props?.text === 'Protect' &&
+      findByKey(afterUnprotect6.root, 'session-protect:ses_kid')?.props?.disabled === false &&
+      workspaceBtnAfter6?.props?.text === 'Archive finished children (1)' &&
+      globalBtnAfter6?.props?.text === 'Archive all finished children (1)' &&
+      toasts6.some(toast => toast.title === 'Unprotect done' && toast.variant === 'success'),
+    json({
+      calls: calls6('unprotect').map(call => call.input),
+      snaps: snapshotCalls6() - snapsBeforeUnprotectRun6,
+      badgeGone: findByKey(afterUnprotect6.root, 'badge:protected') === undefined,
+      kid: findByKey(afterUnprotect6.root, 'session-protect:ses_kid')?.props,
+      workspace: workspaceBtnAfter6?.props?.text,
+      global: globalBtnAfter6?.props?.text,
+      toasts: toasts6
+    })
+  );
+  press(findByKey(afterUnprotect6.root, 'session-row:ses_kid'));
+  const selectedKid6 = render6();
+  expect(
+    'after unprotect the selected session archive button is enabled again (and protect action is available)',
+    actionButton(selectedKid6.root, 'archive')?.props?.disabled === false &&
+      actionButton(selectedKid6.root, 'protect')?.props?.text === 'Protect' &&
+      actionButton(selectedKid6.root, 'protect')?.props?.disabled === false,
+    json({
+      archive: actionButton(selectedKid6.root, 'archive')?.props,
+      protect: actionButton(selectedKid6.root, 'protect')?.props
+    })
+  );
+  ctxWrap6.dispose();
 }
 
 /* ------------------------------------------------------------------ summary */

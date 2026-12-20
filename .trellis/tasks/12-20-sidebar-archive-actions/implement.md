@@ -75,3 +75,17 @@
 - 实现提交 `a5cee2e`；独立复核 PASS（首轮 FAIL：handoff arm scope key 不一致 + 候选未排除侧栏 selected → 修复并补真集成测试后复审 PASS）。
 - 发布提交 `e7199e8` / tag `v0.11.2-rc.1`，CI **50515764820 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.1`。
 - Linux 安装并 reload（`collab:active:v0.11.2-rc.1`，features `{server,tui,gui}` 全 true）；mac 2.6.4 CLI `plugin add` + 配置更新（保留 `allowWrite:true`），cache 有 `collab@0.11.2-rc.1`（plugin.toml 版本 rc.1），待重启 Desktop 真机验收。
+
+## 追加实现（Q7/Q8，第二轮）
+
+- [x] 清空 `BUILTIN_PROTECT`（constants + triage 镜像），更新依赖测试为配置夹具，保留保护覆盖。
+- [x] config helper：`readConfigProtect()` / `setDirectProtect(sid, enabled)` 原子改写 `collab.json.protect`；坏 JSON/非数组可读拒绝。
+- [x] core `protectAction` + RPC `protect`/`unprotect`（ActionReceipt/审计/confirm 预览）；`snapshot.protectedDirect` 可选派生（SnapshotSource.protectDirect? → RPC schema → BoardSession 透传）。
+- [x] GUI：`actions.js` protect/unprotect 确认/两击/busy/toast/refresh；`init.js` slots；`panel.js` 详情动作行与每行小按钮（直接列名可解除、继承/options 禁用 help、actions:false 隐藏）；i18n en/zh；稳定行 version。
+- [x] 测试：核心配置写/协议/内置移除保护仍生效；GUI 两入口/禁用/确认/回退/刷新/稳定行/actions:false/i18n；更新旧断言计数。
+- [x] 文档 README/docs/spec/CHANGELOG `[Unreleased]`；串行门禁 `pnpm test`/typecheck/gui tsc/check-skill/diff-check；core 变更重建 core.js 记录 md5；独立 trellis-check 复核后提交（不 bump/不发布）。
+
+## 第二轮复核记录（Q7/Q8）
+
+- 首轮复核 FAIL（应修 3，无阻塞）：unprotect 直接列名+options/祖先重叠未拒绝；README/SKILL/docs 计数与内置硬名单旧措辞；缺真实 init 无 Dialog protect 两击集成测试与弱断言。
+- 修复并补测（config stamp 纳 ctime/ino、readConfigProtect 静默读、stale 注释清理；snapshot-shape 100 / handoff-harness 920 / gui-psycho-panel 195 / gui-psycho-p4 156）；冷上下文复审 **PASS**；core.js md5 `212eafb364476cd91c3885a789222350`。

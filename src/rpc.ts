@@ -181,6 +181,13 @@ export interface SnapshotSession {
    */
   protected?: boolean;
   /**
+   * 0.11.x (Q8): read-only `protectedDirect` marker — the session id itself is
+   * listed in `collab.json`'s `protect` (so the sidebar may unprotect it).
+   * Absent when not listed directly; inherited/options-only protection has only
+   * `protected: true`.
+   */
+  protectedDirect?: boolean;
+  /**
    * 0.9.7 (`11-21-collab-board-contract`): the session's contract, read-only
    * from `collab-contract/<sid>.json`. **Optional and absent when there is no
    * usable contract file** — an older server never sends it, and a session that
@@ -389,8 +396,9 @@ export const CollabState = {
                 frozen: obj({ scope: str, target: str, until: num, reason: str }, ['until', 'reason']),
                 // 0.6.0 (board): optional archived flag (absence = false).
                 archived: bool,
-                // 0.11.x: optional read-only protect marker (absence = false).
+                // 0.11.x: optional read-only protect markers (absence = false).
                 protected: bool,
+                protectedDirect: bool,
                 // 0.9.7 (`11-21-collab-board-contract`): the contract block. Every
                 // face is optional and omitted when empty (an older server sends
                 // none of it, and a session without a contract file gets no key).
@@ -536,6 +544,16 @@ export const CollabState = {
     },
     archive: {
       input: obj({ target: str, restore: bool, handoff: bool, session: str }),
+      output: actionOutput
+    },
+    // 0.11.x (Q8): sidebar protect/unprotect — edits `collab.json`'s protect
+    // array only (same input whitelist as the other write actions).
+    protect: {
+      input: obj({ target: str, session: str }),
+      output: actionOutput
+    },
+    unprotect: {
+      input: obj({ target: str, session: str }),
       output: actionOutput
     }
   },

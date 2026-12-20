@@ -134,5 +134,12 @@
   "action.archiveChildrenAllFailed": "归档失败 0/{{total}}",
   "panel.badgeProtected": "受保护会话（归档会被拒绝）",
   "action.protected": "受保护会话不可归档",
-  "action.protectedDesc": "受保护会话（protect 名单及后代）不接受归档；服务端拒绝，未发送请求。"
+  "action.protectedDesc": "受保护会话（protect 名单及后代）不接受归档；服务端拒绝，未发送请求。",
+  "action.protect": "保护",
+  "action.unprotect": "解除保护",
+  "action.protectConfirm": "保护 {{sid}}？",
+  "action.protectDesc": "把该会话加入 collab.json 的 protect（其后代也随之受保护）；不改会话与消息。",
+  "action.unprotectConfirm": "解除保护 {{sid}}？",
+  "action.unprotectDesc": "从 collab.json 的 protect 中移除该会话（保留其他配置字段）；若受父会话继承或 options 保护会被拒绝。",
+  "action.protectInherited": "受父会话继承或 options 保护，不能在侧栏解除"
 }

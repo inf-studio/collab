@@ -5,6 +5,36 @@
 
 ## [Unreleased]
 
+### Added
+
+- **侧栏保护/解除保护（Q8）**：`collab.json` 的 `protect` 数组新增 UI 管理入口——选中会话详情动作行与每个会话行
+  小按钮（`action:protect`/`action:unprotect`、`session-protect:<sid>`）。未保护→「保护」，直接列在配置中
+  （快照新增可选只读 `protectedDirect?: boolean`）→「解除保护」可点；仅由父会话血缘继承或 `options.protect` 提供
+  →「解除保护」禁用并给 `action.protectInherited` help（点击只弹错误 toast、不发 RPC）。沿用 `Dialog.ConfirmAsync`
+  确认与无 Dialog 两击 armed 回退（按 `(action, sid)` 隔离）、busy 防重入、成功 toast + `store.load()` 一次、
+  失败 toast 保留服务端 detail；`actions:false` 隐藏全部保护按钮；会话行按钮不改变选中/折叠，版本变化只重建受影响行。
+- **RPC / 配置写路径**：`collab.state` 新增 `protect` / `unprotect`（输入 `{target, session}`，ActionReceipt，
+  白名单仍无 path/command/shell，每次调用追加一行审计；methods 顺序
+  `snapshot,escalate,freeze,unfreeze,archive,protect,unprotect`）。`src/config.ts` 新增 `readConfigProtect()` /
+  `setDirectProtect(sid, enabled)`：保留 `collab.json` 其他字段、`tmp+rename` 原子写、幂等，缺文件可创建，
+  坏 JSON/顶层非对象/`protect` 非数组可读拒绝且不覆盖；配置 stamp 纳入 `mtimeMs/ctimeMs/size/ino`；`readConfigProtect()` 静默读取（坏配置返回 `[]`，不刷日志）。
+- **快照 / board**：`SnapshotSource.protectDirect?()` 可选（缺省不派生/不写键），仅直接列名的会话输出
+  `protectedDirect:true`（继承后代省略该键，旧形状不变）；RPC output schema 可选不加入 required；
+  `BoardSession.protectedDirect?` 仅 true 透传；候选过滤仍只排除 `protected`。`protectAction` 核心动作校验
+  `ses_…` 与宿主会话存在；`unprotect` 移除直接列名前检查剩余保护（`options.protect`/内置名单/祖先链），仍受保护则读拒绝且不写，仅直接列名时移除，未保护时幂等 `ok:true`。
+- **i18n/测试**：新增 `action.protect` / `action.unprotect` / `action.protectConfirm` / `action.protectDesc` /
+  `action.unprotectConfirm` / `action.unprotectDesc` / `action.protectInherited`，en/zh 各 143 key 且集合相等；
+  `test/snapshot-shape.mjs` 100、`test/board-shape.mjs` 22、`test/handoff-harness.mjs` 920（S110）、
+  `test/readonly-default.mjs` 15、`test/gui-psycho-panel.mjs` 195、`test/gui-psycho-p4.mjs` 156；`gui/lib/core.js`
+  由 `pnpm build` 重建（md5 `212eafb364476cd91c3885a789222350`，parity 通过）。
+
+### Changed
+
+- **清空内置保护（Q7）**：`src/constants.ts` 的 `BUILTIN_PROTECT` 改为空数组（`scripts/collab-triage.mjs` 镜像同步）；
+  保护名单完全由 `collab.json` 的 `protect` + `options.protect` 与侧栏 UI 管理，任何会话都可保护/解除保护。
+  投递/授权/切换 agent/归档等硬拒绝与血缘继承语义保留（只按实际配置名单判定）；相关测试改为配置夹具并保留保护覆盖。
+  `README.md` / `docs/collab.md` / `.trellis/spec/frontend/opencode-plugin-ui.md` 同步。版本仍为 `0.11.2-rc.1`（不 bump/不发布）。
+
 ## [0.11.2-rc.1] - 2026-12-20
 
 > **预发布（dist-tag `next`）**：侧栏未归属交接可展开/复制并做记录级归档/恢复；一键归档已完成子会话（三入口，

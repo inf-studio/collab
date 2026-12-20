@@ -70,6 +70,12 @@ export interface SnapshotSource {
    * Read-only; no host call and no write.
    */
   protect?(): string[];
+  /**
+   * 0.11.x (Q8): the raw `collab.json` protect array only (not options/lineage)
+   * → optional read-only `protectedDirect` marker. Optional: absent source keeps
+   * the previous payload shape.
+   */
+  protectDirect?(): string[];
 }
 
 export interface SnapshotReader {
@@ -246,7 +252,8 @@ function toSession(
   workspace: string | undefined,
   frozen?: SnapshotFreeze,
   contract?: SnapshotContract,
-  protectedLine?: boolean
+  protectedLine?: boolean,
+  protectedDirect?: boolean
 ): SnapshotSession | undefined {
   const sid = String(info?.id ?? '');
   if (!sid) return undefined;
@@ -267,6 +274,8 @@ function toSession(
     // 0.11.x: optional read-only marker (self or an ancestor is in protect).
     // Absent when not protected, so the previous payload shape stays intact.
     ...(protectedLine ? { protected: true } : {}),
+    // 0.11.x (Q8): directly listed in collab.json protect (editable in sidebar).
+    ...(protectedDirect ? { protectedDirect: true } : {}),
     // 0.9.7: optional — a session without a contract file omits the key entirely.
     ...(contract ? { contract } : {})
   };
@@ -449,6 +458,21 @@ export async function buildSnapshot(source: SnapshotSource, input?: unknown, now
     }
   }
 
+  // 0.11.x (Q8): direct config members (`collab.json protect` only) — used by
+  // the sidebar to decide whether "unprotect" is editable. Same optional/no-write
+  // rule as `protected`.
+  let directProtected: Set<string> | null = null;
+  if (typeof source.protectDirect === 'function') {
+    let directIDs: string[] = [];
+    try {
+      const raw = source.protectDirect();
+      if (Array.isArray(raw)) directIDs = raw.map(id => String(id ?? '').trim()).filter(Boolean);
+    } catch {
+      directIDs = [];
+    }
+    if (directIDs.length > 0) directProtected = new Set(directIDs);
+  }
+
   const sessions = listed
     .map(info => {
       const sid = String(info?.id ?? '');
@@ -457,7 +481,8 @@ export async function buildSnapshot(source: SnapshotSource, input?: unknown, now
         workspace,
         frozenSessions.get(sid),
         sid ? toContract(sid, now) : undefined,
-        Boolean(protectedSessions && sid && protectedSessions.has(sid))
+        Boolean(protectedSessions && sid && protectedSessions.has(sid)),
+        Boolean(directProtected && sid && directProtected.has(sid))
       );
     })
     .filter((session): session is SnapshotSession => Boolean(session))

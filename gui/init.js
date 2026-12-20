@@ -59,6 +59,9 @@ module.exports = plugin.defineWindow((ctx) => {
       handoffArchive: (/** @type {string} */ bid, /** @type {boolean} */ restore) => {
         actionState.runHandoffArchive(bid, restore);
       },
+      protectSession: (/** @type {string} */ sid, /** @type {boolean} */ enable) => {
+        actionState.runSessionProtect(sid, enable);
+      },
       archiveChildren: (
         /** @type {any[]} */ targets,
         /** @type {any} */ opts

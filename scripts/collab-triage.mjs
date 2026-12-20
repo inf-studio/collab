@@ -30,7 +30,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, 
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const BUILTIN_PROTECT = ['ses_e1eb91cebffeTv1467ubJLKebk', 'ses_e23a4a23fffe4c4m7UQFR8dUL3']; // src/constants.ts
+const BUILTIN_PROTECT = []; // src/constants.ts (0.11.x: no built-in protect entries)
 const INDEX_FILE = 'index.json';
 const LOCK_STALE_MS = 10 * 60 * 1000;
 const DEFAULT_CONFIG = join(homedir(), '.config', 'opencode', 'collab.json');

@@ -15,9 +15,10 @@
  *   - the messaging half still works (collab_send preview, collab_list,
  *     collab_inbox) — "read-only" means "no writes to sessions", not "off";
  *   - `options.allowWrite:true` re-enables the write path (positive control);
- *   - the built-in `protect` list and the read-only agent list cannot be
- *     removed by config (R8: no guard-rail can be loosened by splitting the
- *     plugin into a package).
+ *   - `options.protect:[]` cannot remove a session listed in `collab.json`'s
+ *     protect, and the read-only agent list cannot be loosened by config;
+ *   - the built-in hard protect list is empty (0.11.x Q7): the former built-in
+ *     ids are ordinary sessions unless listed in the config protect array.
  *
  * Runs in its own process with temp broadcast/grant dirs, so it never touches
  * `~/.config/opencode/collab-*`.
@@ -270,7 +271,13 @@ expect(
   granted.split('\n')[0]
 );
 
-// --- 5. guard rails stay additive, whatever the config says
+// --- 5. config protect stays effective (no built-in hard list since 0.11.x Q7)
+const PROTECTED_SID = 'ses_e23a4a23fffe4c4m7UQFR8dUL3';
+// A config-file protect entry cannot be removed by options.protect:[].
+writeFileSync(
+  process.env.COLLAB_CONFIG,
+  JSON.stringify({ windowMs: 0, suppressNoDelta: false, protect: [PROTECTED_SID] })
+);
 const loosenedHost = makeHost({
   allowWrite: true,
   protect: [],
@@ -279,10 +286,23 @@ const loosenedHost = makeHost({
 console.error = () => {};
 await plugin.setup(loosenedHost.ctx);
 console.error = originalError;
-sessions.ses_e23a4a23fffe4c4m7UQFR8dUL3 = {
-  id: 'ses_e23a4a23fffe4c4m7UQFR8dUL3',
+sessions[PROTECTED_SID] = {
+  id: PROTECTED_SID,
   agent: 'build',
   title: 'protected line',
+  location: { directory: ws }
+};
+sessions.ses_prot_child = {
+  id: 'ses_prot_child',
+  parentID: PROTECTED_SID,
+  agent: 'build',
+  title: 'protected child',
+  location: { directory: ws }
+};
+sessions.ses_e1eb91cebffeTv1467ubJLKebk = {
+  id: 'ses_e1eb91cebffeTv1467ubJLKebk',
+  agent: 'build',
+  title: 'former built-in protect line',
   location: { directory: ws }
 };
 sessions.ses_explore = {
@@ -292,14 +312,34 @@ sessions.ses_explore = {
   location: { directory: ws }
 };
 const protectedSend = await call(loosenedHost, 'collab_send', {
-  target: 'ses_e23a4a23fffe4c4m7UQFR8dUL3',
+  target: PROTECTED_SID,
   text: 'nope',
   confirm: true
 }).catch(error => `拒绝投递：${error.message}`);
 expect(
-  'R8 the built-in protect entry is refused even with protect:[]',
+  'R8 a config protect entry is refused even with options protect:[]',
   protectedSend.includes('protect 名单内'),
   String(protectedSend).split('\n')[0]
+);
+const protectedChildSend = await call(loosenedHost, 'collab_send', {
+  target: 'ses_prot_child',
+  text: 'nope',
+  confirm: true
+}).catch(error => `拒绝投递：${error.message}`);
+expect(
+  'R8 a descendant of a config-protected session inherits the refusal',
+  protectedChildSend.includes('protect 名单内'),
+  String(protectedChildSend).split('\n')[0]
+);
+const formerBuiltinPreview = await call(loosenedHost, 'collab_send', {
+  target: 'ses_e1eb91cebffeTv1467ubJLKebk',
+  text: 'hello',
+  confirm: false
+});
+expect(
+  'R8 the built-in hard protect list is empty: a former built-in id is not protected unless listed in config',
+  !formerBuiltinPreview.includes('protect 名单内') && formerBuiltinPreview.includes('未投递'),
+  String(formerBuiltinPreview).split('\n')[0]
 );
 const forcedQueue = await call(
   loosenedHost,

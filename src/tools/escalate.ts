@@ -14,7 +14,7 @@
  *   - a **normal** target gets one `[URGENT]` prompt, default `delivery:steer`
  *     (explicit `mode:"queue"` queues it); a read-only agent (`explore` /
  *     `plan`) is **forced** back to `queue` and the receipt says `forced`;
- *   - a **protected** target (`BUILTIN_PROTECT` / lineage) is never pushed to:
+ *   - a **protected** target (`protect` list / lineage) is never pushed to:
  *     the escalation becomes one `priority:"urgent"` owner-queue item;
  *   - the hand-off record only gains the four annotation fields
  *     (`priority` / `urgentAt` / `urgentReason` / `urgentBy`) via

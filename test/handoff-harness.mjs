@@ -315,7 +315,12 @@ process.env.COLLAB_CONFIG = collabConfigPath;
 // no-increment behaviour has its own suite (`test/pacing.mjs`), and `windowMs:0`
 // is the documented rollback switch, so this also keeps it exercised.
 const PACING_OFF = { windowMs: 0, suppressNoDelta: false };
-writeFileSync(collabConfigPath, JSON.stringify(PACING_OFF, null, 2));
+// 0.11.x (Q7): BUILTIN_PROTECT is empty now; the harness keeps the old
+// protection coverage by listing the same two session ids in its fixture
+// `collab.json` protect array (every writeConfig keeps them unless a test
+// explicitly overrides protect).
+const HARNESS_PROTECT = ['ses_e1eb91cebffeTv1467ubJLKebk', 'ses_e23a4a23fffe4c4m7UQFR8dUL3'];
+writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, protect: HARNESS_PROTECT }, null, 2));
 process.env.COLLAB_PACING_FILE = join(dir, 'collab-pacing.json');
 
 // 0.6.0 (`collab_freeze`): the freeze file is global too. Read once at module
@@ -864,7 +869,11 @@ const reportOf = sig => reportsOf(sig)[0];
 const writeConfig = async config => {
   // 0.9.6: every dynamic config keeps the pacing switches off (see PACING_OFF);
   // the harness is a delivery regression suite, not a batching one.
-  writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, ...config }, null, 2));
+  // 0.11.x (Q7): keep the fixture protect entries alongside any test-specific
+  // protect list (simulates the old built-in hard list).
+  const extra = Array.isArray(config?.protect) ? config.protect : [];
+  const protect = [...new Set([...HARNESS_PROTECT, ...extra])];
+  writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, ...config, protect }, null, 2));
   await settle(5);
 };
 /** `score` on the ranking line of `<sid>` (preview/confirmed broadcasts). */
@@ -4688,7 +4697,15 @@ expect(
 // signature → write `triagedAt` back → rerun is a no-op.
 const triageScript = resolve(import.meta.dirname, '../scripts/collab-triage.mjs');
 const triageConfig = join(dir, 'triage-collab.json');
-writeFileSync(triageConfig, JSON.stringify({ aliases: { maint: 'ses_aaa' } }));
+writeFileSync(
+  triageConfig,
+  JSON.stringify({
+    aliases: { maint: 'ses_aaa' },
+    // 0.11.x (Q7): built-in protect is empty; the triage --notify refusal test
+    // lists the protected target in the config protect array.
+    protect: ['ses_e1eb91cebffeTv1467ubJLKebk']
+  })
+);
 const triageRepo = join(dir, 'triage-repo');
 mkdirSync(join(triageRepo, 'docs', 'issues'), { recursive: true });
 const triageEnv = { ...process.env, COLLAB_REPORT_DIR: reportRoot, COLLAB_CONFIG: triageConfig };
@@ -8168,7 +8185,7 @@ expect(
 );
 // `dedupeWindowMs: 0` is the rollback switch.
 await settle(10);
-writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, dedupeWindowMs: 0 }));
+writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, protect: HARNESS_PROTECT, dedupeWindowMs: 0 }));
 const s95OffBase = prompts.length;
 const S95_THREAD_OFF = 't_s95_off';
 await call(
@@ -8186,7 +8203,7 @@ expect(
   prompts.length === s95OffBase + 2 && s95OffSecond.startsWith('已投递'),
   `${prompts.length - s95OffBase} deliveries`
 );
-writeFileSync(collabConfigPath, JSON.stringify(PACING_OFF));
+writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, protect: HARNESS_PROTECT }));
 const s95Desc = String(tool('collab_send').description);
 expect(
   'S95 the collab_send description states the dedupe window and the 0 switch',
@@ -12151,7 +12168,7 @@ expect(
 );
 
 // --- S108i: `boardActions:false` hides the row but keeps the RPC callable.
-writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, boardActions: false }));
+writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, protect: HARNESS_PROTECT, boardActions: false }));
 const s108SnapOff = await rpcHandlers.snapshot({});
 const s108J = await rpcHandlers.escalate({ target: S108_RO, reason: 'S108 关掉动作行仍可调用', session: S108_ME });
 expect(
@@ -12159,7 +12176,7 @@ expect(
   s108SnapOff.actions === false && s108J.ok === true,
   `actions=${s108SnapOff.actions} / escalate.ok=${s108J.ok}`
 );
-writeFileSync(collabConfigPath, JSON.stringify(PACING_OFF));
+writeFileSync(collabConfigPath, JSON.stringify({ ...PACING_OFF, protect: HARNESS_PROTECT }));
 
 // --- S108j: a snapshot stays read-only (no audit line, no prompt, no write).
 const s108AuditMtime = statSync(auditFile).mtimeMs;
@@ -12272,6 +12289,249 @@ expect(
   JSON.stringify({ missing: s109Missing.detail, invalid: s109Invalid.detail, noBid: s109NoBid.detail })
 );
 rmSync(bcFile(S109_BID), { force: true });
+
+// ================== S110 (0.11.x Q7/Q8: protect/unprotect RPC + config write)
+// `collab.state.protect|unprotect` edits `collab.json`'s protect array only
+// (preserves other fields), returns ActionReceipt, appends one audit line per
+// call, and the snapshot gains optional `protectedDirect`; built-in protection
+// is gone until entries are listed in config.
+const S110_ACTOR = 'ses_s110_actor';
+const S110_A = 'ses_s110_a';
+const S110_CHILD = 'ses_s110_child';
+const S110_OLD_BUILTIN = 'ses_e1eb91cebffeTv1467ubJLKebk';
+const WS_S110 = ws('s110');
+sessions[S110_A] = {
+  id: S110_A,
+  agent: 'build',
+  title: 'S110 base',
+  time: { updated: Date.now(), busy: 0 },
+  location: { directory: WS_S110 }
+};
+sessions[S110_CHILD] = {
+  id: S110_CHILD,
+  parentID: S110_A,
+  agent: 'explore',
+  title: 'S110 child',
+  time: { updated: Date.now(), busy: 0 },
+  location: { directory: WS_S110 }
+};
+const readCfgS110 = () => JSON.parse(readFileSync(collabConfigPath, 'utf8'));
+const writeCfgRawS110 = async value => {
+  writeFileSync(collabConfigPath, typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+  await settle(25);
+};
+await writeCfgRawS110({
+  ...PACING_OFF,
+  protect: [...HARNESS_PROTECT],
+  $comment: 's110 keep',
+  aliases: { s110: S110_A }
+});
+
+expect(
+  'S110 the RPC definition + handlers include protect/unprotect (methods order preserved)',
+  ['protect', 'unprotect'].every(name => typeof rpcHandlers[name] === 'function') &&
+    ['protect', 'unprotect'].every(name => Boolean(rpcDefinition?.methods?.[name])) &&
+    Object.keys(rpcDefinition?.methods ?? {}).join(',') ===
+      'snapshot,escalate,freeze,unfreeze,archive,protect,unprotect',
+  Object.keys(rpcHandlers).join(',')
+);
+
+const s110SnapBefore = await rpcHandlers.snapshot({ workspace: WS_S110 });
+const s110BeforeRow = s110SnapBefore.sessions.find(session => session.sid === S110_A);
+expect(
+  'S110 an unprotected session omits protected / protectedDirect in the snapshot',
+  Boolean(s110BeforeRow) &&
+    !Object.prototype.hasOwnProperty.call(s110BeforeRow, 'protected') &&
+    !Object.prototype.hasOwnProperty.call(s110BeforeRow, 'protectedDirect'),
+  JSON.stringify(s110BeforeRow)
+);
+
+const s110AuditStart = auditLines().length;
+const s110Pro = await rpcHandlers.protect({ target: S110_A, session: S110_ACTOR });
+const s110CfgAfterPro = readCfgS110();
+expect(
+  'S110 protect RPC adds sid to collab.json protect, preserves other fields and returns a receipt',
+  s110Pro.ok === true &&
+    s110Pro.action === 'protect' &&
+    s110Pro.target === S110_A &&
+    /已保护/.test(s110Pro.detail) &&
+    s110CfgAfterPro.protect.includes(S110_A) &&
+    HARNESS_PROTECT.every(id => s110CfgAfterPro.protect.includes(id)) &&
+    s110CfgAfterPro.$comment === 's110 keep' &&
+    s110CfgAfterPro.aliases?.s110 === S110_A,
+  JSON.stringify({ result: s110Pro, protect: s110CfgAfterPro.protect })
+);
+const s110SnapAfterPro = await rpcHandlers.snapshot({ workspace: WS_S110 });
+const s110RowAfterPro = s110SnapAfterPro.sessions.find(session => session.sid === S110_A);
+const s110ChildAfterPro = s110SnapAfterPro.sessions.find(session => session.sid === S110_CHILD);
+expect(
+  'S110 snapshot marks the directly listed session protected + protectedDirect, and its child protected only',
+  s110RowAfterPro?.protected === true &&
+    s110RowAfterPro?.protectedDirect === true &&
+    s110ChildAfterPro?.protected === true &&
+    !Object.prototype.hasOwnProperty.call(s110ChildAfterPro, 'protectedDirect'),
+  JSON.stringify({ row: s110RowAfterPro, child: s110ChildAfterPro })
+);
+expect(
+  'S110 protect appends one audit line with action=protect, ok=true, actor, target',
+  auditLines().length === s110AuditStart + 1 &&
+    (() => {
+      const entry = auditLines().at(-1);
+      return entry.action === 'protect' && entry.ok === true && entry.actor === S110_ACTOR && entry.target === S110_A;
+    })(),
+  JSON.stringify(auditLines().at(-1))
+);
+
+const s110ProAgain = await rpcHandlers.protect({ target: S110_A, session: S110_ACTOR });
+const s110CfgAfterProAgain = readCfgS110();
+expect(
+  'S110 protect is idempotent (ok:true, 幂等, no duplicate entry, still audited)',
+  s110ProAgain.ok === true &&
+    /幂等/.test(s110ProAgain.detail) &&
+    s110CfgAfterProAgain.protect.filter(id => id === S110_A).length === 1 &&
+    auditLines().length === s110AuditStart + 2,
+  JSON.stringify({ detail: s110ProAgain.detail, protect: s110CfgAfterProAgain.protect })
+);
+
+const s110Inherited = await rpcHandlers.unprotect({ target: S110_CHILD, session: S110_ACTOR });
+expect(
+  'S110 unprotect on a lineage-inherited session is refused (ok:false, readable, config unchanged, audited)',
+  s110Inherited.ok === false &&
+    /继承/.test(s110Inherited.detail) &&
+    s110Inherited.detail.includes(S110_A) &&
+    readCfgS110().protect.includes(S110_A) &&
+    auditLines().length === s110AuditStart + 3 &&
+    auditLines().at(-1).action === 'unprotect' &&
+    auditLines().at(-1).ok === false,
+  JSON.stringify(s110Inherited)
+);
+
+const s110Unpro = await rpcHandlers.unprotect({ target: S110_A, session: S110_ACTOR });
+const s110CfgAfterUnpro = readCfgS110();
+const s110SnapAfterUnpro = await rpcHandlers.snapshot({ workspace: WS_S110 });
+const s110RowAfterUnpro = s110SnapAfterUnpro.sessions.find(session => session.sid === S110_A);
+const s110ChildAfterUnpro = s110SnapAfterUnpro.sessions.find(session => session.sid === S110_CHILD);
+expect(
+  'S110 unprotect removes the direct entry, preserves other fields, and the snapshot stops marking it',
+  s110Unpro.ok === true &&
+    s110Unpro.action === 'unprotect' &&
+    !s110CfgAfterUnpro.protect.includes(S110_A) &&
+    HARNESS_PROTECT.every(id => s110CfgAfterUnpro.protect.includes(id)) &&
+    s110CfgAfterUnpro.$comment === 's110 keep' &&
+    s110CfgAfterUnpro.aliases?.s110 === S110_A &&
+    !Object.prototype.hasOwnProperty.call(s110RowAfterUnpro, 'protected') &&
+    !Object.prototype.hasOwnProperty.call(s110RowAfterUnpro, 'protectedDirect') &&
+    !Object.prototype.hasOwnProperty.call(s110ChildAfterUnpro, 'protected'),
+  JSON.stringify({
+    result: s110Unpro,
+    protect: s110CfgAfterUnpro.protect,
+    row: s110RowAfterUnpro,
+    child: s110ChildAfterUnpro
+  })
+);
+const s110UnproAgain = await rpcHandlers.unprotect({ target: S110_A, session: S110_ACTOR });
+expect(
+  'S110 unprotect is idempotent when the session is unprotected (ok:true, 幂等)',
+  s110UnproAgain.ok === true && /幂等/.test(s110UnproAgain.detail),
+  JSON.stringify(s110UnproAgain.detail)
+);
+
+// Q8 overlap: a direct entry that is also protected by an ancestor must not be
+// removed (it would report ok but remain protected); config and effective
+// protection stay intact.
+await writeCfgRawS110({ ...PACING_OFF, protect: [...HARNESS_PROTECT, S110_A, S110_CHILD] });
+const s110OverlapAudit = auditLines().length;
+const s110OverlapUnprotect = await rpcHandlers.unprotect({ target: S110_CHILD, session: S110_ACTOR });
+const s110OverlapCfg = readCfgS110();
+const s110OverlapSnap = await rpcHandlers.snapshot({ workspace: WS_S110 });
+const s110OverlapChild = s110OverlapSnap.sessions.find(session => session.sid === S110_CHILD);
+expect(
+  'S110 unprotect on a direct entry that is also ancestor-protected is refused, writes nothing and stays protected+direct',
+  s110OverlapUnprotect.ok === false &&
+    /继承/.test(s110OverlapUnprotect.detail) &&
+    s110OverlapUnprotect.detail.includes(S110_A) &&
+    s110OverlapCfg.protect.includes(S110_A) &&
+    s110OverlapCfg.protect.includes(S110_CHILD) &&
+    s110OverlapChild?.protected === true &&
+    s110OverlapChild?.protectedDirect === true &&
+    auditLines().length === s110OverlapAudit + 1 &&
+    auditLines().at(-1).action === 'unprotect' &&
+    auditLines().at(-1).ok === false,
+  JSON.stringify({ result: s110OverlapUnprotect, protect: s110OverlapCfg.protect, child: s110OverlapChild })
+);
+
+const s110AuditBeforeErrors = auditLines().length;
+const s110BadSid = await rpcHandlers.protect({ target: 'not-a-sid', session: S110_ACTOR });
+const s110MissingSid = await rpcHandlers.unprotect({ target: 'ses_s110_missing', session: S110_ACTOR });
+expect(
+  'S110 invalid/missing target sids return readable ok:false receipts and are audited',
+  s110BadSid.ok === false &&
+    /格式不合法/.test(s110BadSid.detail) &&
+    s110MissingSid.ok === false &&
+    /不存在|不可读/.test(s110MissingSid.detail) &&
+    auditLines().length === s110AuditBeforeErrors + 2,
+  JSON.stringify({ invalid: s110BadSid.detail, missing: s110MissingSid.detail })
+);
+
+await writeCfgRawS110('{ s110 broken json');
+const s110BadJson = await rpcHandlers.protect({ target: S110_A, session: S110_ACTOR });
+expect(
+  'S110 malformed collab.json is refused readably (ok:false) and left untouched',
+  s110BadJson.ok === false &&
+    /JSON/.test(s110BadJson.detail) &&
+    readFileSync(collabConfigPath, 'utf8') === '{ s110 broken json',
+  JSON.stringify(s110BadJson.detail)
+);
+await writeCfgRawS110({ protect: 'not-an-array' });
+const s110BadShape = await rpcHandlers.unprotect({ target: S110_A, session: S110_ACTOR });
+expect(
+  'S110 non-array protect is refused readably (ok:false) and left untouched',
+  s110BadShape.ok === false &&
+    /不是数组/.test(s110BadShape.detail) &&
+    readCfgS110().protect === 'not-an-array',
+  JSON.stringify(s110BadShape.detail)
+);
+
+// Q7: built-in protection is empty — the old built-in ids are ordinary until
+// listed in collab.json; config protect still refuses + inherits to descendants.
+await writeCfgRawS110({ ...PACING_OFF, protect: [] });
+const s110SnapNoBuiltin = await rpcHandlers.snapshot({ workspace: HARNESS_LOCATION });
+const s110OldRow = s110SnapNoBuiltin.sessions.find(session => session.sid === S110_OLD_BUILTIN);
+const s110ArchivedBefore = archivedPatches.length;
+const s110ArchiveOld = await rpcHandlers.archive({ target: S110_OLD_BUILTIN, session: S110_ACTOR });
+const s110RestoreOld = await rpcHandlers.archive({ target: S110_OLD_BUILTIN, restore: true, session: S110_ACTOR });
+expect(
+  'S110 with BUILTIN_PROTECT empty, the former built-in session is unprotected and archivable/restorable',
+  Boolean(s110OldRow) &&
+    !Object.prototype.hasOwnProperty.call(s110OldRow, 'protected') &&
+    !Object.prototype.hasOwnProperty.call(s110OldRow, 'protectedDirect') &&
+    s110ArchiveOld.ok === true &&
+    s110RestoreOld.ok === true &&
+    archivedPatches.length === s110ArchivedBefore + 2,
+  JSON.stringify({
+    row: s110OldRow,
+    archive: s110ArchiveOld.ok,
+    restore: s110RestoreOld.ok,
+    patches: archivedPatches.length - s110ArchivedBefore
+  })
+);
+await writeCfgRawS110({ ...PACING_OFF, protect: [S110_OLD_BUILTIN] });
+const s110SnapConfigured = await rpcHandlers.snapshot({ workspace: HARNESS_LOCATION });
+const s110ConfiguredOld = s110SnapConfigured.sessions.find(session => session.sid === S110_OLD_BUILTIN);
+const s110ConfiguredChild = s110SnapConfigured.sessions.find(session => session.sid === 'ses_child');
+const s110ConfiguredArchive = await rpcHandlers.archive({ target: S110_OLD_BUILTIN, session: S110_ACTOR });
+expect(
+  'S110 config protect still refuses the listed session + marks its descendant protected (server hard refusal intact)',
+  s110ConfiguredOld?.protected === true &&
+    s110ConfiguredOld?.protectedDirect === true &&
+    s110ConfiguredChild?.protected === true &&
+    !Object.prototype.hasOwnProperty.call(s110ConfiguredChild, 'protectedDirect') &&
+    s110ConfiguredArchive.ok === false &&
+    /protect/.test(s110ConfiguredArchive.detail),
+  JSON.stringify({ old: s110ConfiguredOld, child: s110ConfiguredChild, archive: s110ConfiguredArchive })
+);
+await writeConfig({});
+for (const sid of [S110_A, S110_CHILD]) delete sessions[sid];
 
 // B1: a full suite run must never create or touch the operator's real message
 // log / projection (the 0.9.0 regression: 616 fixture messages in ~/.config).

@@ -49,10 +49,14 @@ process.env.COLLAB_CONTRACT_DIR = join(tmpdir(), 'collab-test-contract');
 // still proves "nothing open → no key" and the suite never reads the operator's
 // real `~/.config/opencode/collab-decisions/`.
 process.env.COLLAB_DECISIONS_DIR = mkdtempSync(join(tmpdir(), 'collab-test-decisions-'));
+// 0.11.x (Q8): protect/unprotect write `collab.json` (CONFIG_PATH read at import
+// time) — pin it to a temp file so this suite never touches ~/.config.
+process.env.COLLAB_CONFIG = join(mkdtempSync(join(tmpdir(), 'collab-test-config-')), 'collab.json');
+process.env.COLLAB_AUDIT_FILE = join(tmpdir(), 'collab-test-audit.jsonl');
 
 const entry = resolve(import.meta.dirname, '../dist/index.js');
 const built = await import(`file://${entry}`);
-const { buildSnapshot, CollabState } = built.__internals ?? {};
+const { buildSnapshot, CollabState, protectAction, readConfigProtect, setDirectProtect } = built.__internals ?? {};
 
 const checks = [];
 const expect = (title, ok, detail = '') => {
@@ -502,14 +506,15 @@ expect(
 /* ---------------------------------------------------------------- 6. contract */
 
 expect(
-  'C2 the RPC definition is portable: snapshot + the four board actions, no events',
+  'C2 the RPC definition is portable: snapshot + the six write actions, no events',
   CollabState?.id === 'collab.state' &&
-    Object.keys(CollabState.methods).join(',') === 'snapshot,escalate,freeze,unfreeze,archive' &&
+    Object.keys(CollabState.methods).join(',') ===
+      'snapshot,escalate,freeze,unfreeze,archive,protect,unprotect' &&
     Object.keys(CollabState.events).length === 0
 );
 expect(
   'C2 every board action answers ActionReceipt { ok, action, target, detail }',
-  ['escalate', 'freeze', 'unfreeze', 'archive'].every(name => {
+  ['escalate', 'freeze', 'unfreeze', 'archive', 'protect', 'unprotect'].every(name => {
     const method = CollabState?.methods?.[name] ?? {};
     return ['ok', 'action', 'target', 'detail'].every(
       key => method.output?.required?.includes(key) && Boolean(method.output?.properties?.[key])
@@ -519,7 +524,7 @@ expect(
 );
 expect(
   'C2 the action inputs are whitelisted (no path/command field; `session` is the audit actor)',
-  ['escalate', 'freeze', 'unfreeze', 'archive'].every(name => {
+  ['escalate', 'freeze', 'unfreeze', 'archive', 'protect', 'unprotect'].every(name => {
     const keys = Object.keys(CollabState?.methods?.[name]?.input?.properties ?? {});
     return keys.includes('target') && keys.includes('session') && !keys.some(key => /path|command|shell/i.test(key));
   })
@@ -528,8 +533,22 @@ expect(
   'C2 archive declares the optional handoff flag for record-level archive/restore (methods unchanged)',
   Boolean(CollabState?.methods?.archive?.input?.properties?.handoff) &&
     !CollabState?.methods?.archive?.input?.required?.includes('handoff') &&
-    Object.keys(CollabState.methods).join(',') === 'snapshot,escalate,freeze,unfreeze,archive',
+    Object.keys(CollabState.methods).join(',') ===
+      'snapshot,escalate,freeze,unfreeze,archive,protect,unprotect',
   JSON.stringify(CollabState?.methods?.archive?.input)
+);
+expect(
+  'C2 protect/unprotect declare optional target/session inputs and no extra fields',
+  ['protect', 'unprotect'].every(name => {
+    const input = CollabState?.methods?.[name]?.input ?? {};
+    return (
+      JSON.stringify(Object.keys(input.properties ?? {}).sort()) ===
+        JSON.stringify(['session', 'target']) &&
+      !input.required?.includes('target') &&
+      !input.required?.includes('session')
+    );
+  }),
+  JSON.stringify({ protect: CollabState?.methods?.protect?.input, unprotect: CollabState?.methods?.unprotect?.input })
 );
 
 /* ------------------------------------------------- 7. protected derivation */
@@ -573,11 +592,54 @@ expect(
     'C2 an empty protect list adds no protected key',
     emptyProtect.sessions.every(session => !Object.prototype.hasOwnProperty.call(session, 'protected'))
   );
+  const directSource = { ...protSource, protectDirect: () => ['ses_sub'] };
+  const directSnapshot = await buildSnapshot(directSource, {}, now);
+  const directBySid = new Map(directSnapshot.sessions.map(session => [session.sid, session]));
+  expect(
+    'C2 protectDirect derives optional protectedDirect:true only for the directly listed session (children omit the key)',
+    directBySid.get('ses_sub')?.protectedDirect === true &&
+      directBySid.get('ses_sub')?.protected === true &&
+      directBySid.get('ses_subchild')?.protectedDirect === undefined &&
+      !Object.prototype.hasOwnProperty.call(directBySid.get('ses_subchild'), 'protectedDirect') &&
+      directBySid.get('ses_subchild')?.protected === true &&
+      !Object.prototype.hasOwnProperty.call(directBySid.get('ses_a1'), 'protectedDirect'),
+    JSON.stringify(
+      ['ses_sub', 'ses_subchild', 'ses_a1'].map(sid => [
+        sid,
+        directBySid.get(sid)?.protected,
+        directBySid.get(sid)?.protectedDirect
+      ])
+    )
+  );
+  const plainDirect = await buildSnapshot(source, {}, now);
+  expect(
+    'C2 a source without protectDirect() keeps the previous shape (no protectedDirect key)',
+    plainDirect.sessions.every(session => !Object.prototype.hasOwnProperty.call(session, 'protectedDirect'))
+  );
+  const optionsOnly = await buildSnapshot(
+    { ...source, protect: () => ['ses_a1'], protectDirect: () => [] },
+    {},
+    now
+  );
+  const optionsOnlyA1 = optionsOnly.sessions.find(session => session.sid === 'ses_a1');
+  expect(
+    'C2 options-only protection marks protected but omits protectedDirect (not directly listed in collab.json)',
+    optionsOnlyA1?.protected === true &&
+      !Object.prototype.hasOwnProperty.call(optionsOnlyA1, 'protectedDirect'),
+    JSON.stringify(optionsOnlyA1)
+  );
   const snapSchema = CollabState?.methods?.snapshot?.output?.properties?.sessions?.items ?? {};
   expect(
-    'C2 snapshot schema declares optional protected on sessions (not in required)',
-    Boolean(snapSchema.properties?.protected) && !snapSchema.required?.includes('protected'),
-    JSON.stringify({ protected: snapSchema.properties?.protected, required: snapSchema.required })
+    'C2 snapshot schema declares optional protected / protectedDirect on sessions (not in required)',
+    Boolean(snapSchema.properties?.protected) &&
+      !snapSchema.required?.includes('protected') &&
+      Boolean(snapSchema.properties?.protectedDirect) &&
+      !snapSchema.required?.includes('protectedDirect'),
+    JSON.stringify({
+      protected: snapSchema.properties?.protected,
+      protectedDirect: snapSchema.properties?.protectedDirect,
+      required: snapSchema.required
+    })
   );
 }
 const output = CollabState?.methods?.snapshot?.output ?? {};
@@ -663,6 +725,324 @@ expect(
     ),
   JSON.stringify(output.properties?.locks?.items?.properties)
 );
+
+/* ------------------------------- 7b. protect/unprotect config + action ------ */
+
+{
+  const configPath = process.env.COLLAB_CONFIG;
+  const writeCfg = value =>
+    writeFileSync(configPath, typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  const readCfg = () => JSON.parse(readFileSync(configPath, 'utf8'));
+  const reachCfgProtect = () => readConfigProtect();
+
+  expect(
+    'C7 __internals exports protectAction / readConfigProtect / setDirectProtect',
+    typeof protectAction === 'function' &&
+      typeof readConfigProtect === 'function' &&
+      typeof setDirectProtect === 'function'
+  );
+
+  rmSync(configPath, { force: true });
+  const created = setDirectProtect('ses_fresh', true);
+  expect(
+    'C7 setDirectProtect creates a missing collab.json with a protect array',
+    created.changed === true &&
+      JSON.stringify(created.protect) === JSON.stringify(['ses_fresh']) &&
+      JSON.stringify(readCfg()) === JSON.stringify({ protect: ['ses_fresh'] }),
+    JSON.stringify(readCfg())
+  );
+  writeCfg('[1, 2, 3]');
+  let nonObjectError = '';
+  try {
+    setDirectProtect('ses_a1', true);
+  } catch (error) {
+    nonObjectError = String(error?.message ?? error);
+  }
+  expect(
+    'C7 a non-object JSON root is refused readably and left untouched',
+    /顶层/.test(nonObjectError) && readFileSync(configPath, 'utf8') === '[1, 2, 3]',
+    nonObjectError
+  );
+
+  writeCfg({ $comment: 'keep-me', aliases: { a: 'ses_a1' }, protect: ['ses_a1'], windowMs: 0 });
+  expect(
+    'C7 readConfigProtect returns the raw config protect list only',
+    JSON.stringify(readConfigProtect()) === JSON.stringify(['ses_a1']),
+    JSON.stringify(readConfigProtect())
+  );
+  const add = setDirectProtect('ses_a2', true);
+  const afterAdd = readCfg();
+  expect(
+    'C7 setDirectProtect adds a sid atomically and preserves every other field',
+    add.changed === true &&
+      JSON.stringify(add.protect) === JSON.stringify(['ses_a1', 'ses_a2']) &&
+      JSON.stringify(afterAdd.protect) === JSON.stringify(['ses_a1', 'ses_a2']) &&
+      afterAdd.$comment === 'keep-me' &&
+      afterAdd.aliases?.a === 'ses_a1' &&
+      afterAdd.windowMs === 0,
+    JSON.stringify(afterAdd)
+  );
+  const addAgain = setDirectProtect('ses_a2', true);
+  expect(
+    'C7 setDirectProtect is idempotent when the sid is already listed (no rewrite)',
+    addAgain.changed === false && JSON.stringify(addAgain.protect) === JSON.stringify(['ses_a1', 'ses_a2']),
+    JSON.stringify(addAgain)
+  );
+  const remove = setDirectProtect('ses_a2', false);
+  const afterRemove = readCfg();
+  expect(
+    'C7 setDirectProtect removes a sid and keeps the other fields',
+    remove.changed === true &&
+      JSON.stringify(afterRemove.protect) === JSON.stringify(['ses_a1']) &&
+      afterRemove.$comment === 'keep-me' &&
+      afterRemove.aliases?.a === 'ses_a1',
+    JSON.stringify(afterRemove)
+  );
+  const removeAgain = setDirectProtect('ses_a2', false);
+  expect('C7 setDirectProtect removal is idempotent', removeAgain.changed === false, JSON.stringify(removeAgain));
+
+  writeCfg('{ broken json');
+  let badJsonError = '';
+  try {
+    setDirectProtect('ses_a1', true);
+  } catch (error) {
+    badJsonError = String(error?.message ?? error);
+  }
+  expect(
+    'C7 malformed collab.json is refused readably, left untouched and readConfigProtect returns [] silently',
+    /JSON/.test(badJsonError) &&
+      readFileSync(configPath, 'utf8') === '{ broken json' &&
+      JSON.stringify(readConfigProtect()) === JSON.stringify([]),
+    JSON.stringify({ error: badJsonError, read: readConfigProtect() })
+  );
+  writeCfg({ protect: 'ses_a1' });
+  let badShapeError = '';
+  try {
+    setDirectProtect('ses_a1', true);
+  } catch (error) {
+    badShapeError = String(error?.message ?? error);
+  }
+  expect(
+    'C7 a non-array protect is refused readably, left untouched and readConfigProtect returns []',
+    /不是数组/.test(badShapeError) &&
+      readCfg().protect === 'ses_a1' &&
+      JSON.stringify(readConfigProtect()) === JSON.stringify([]),
+    badShapeError
+  );
+
+  // Core protectAction against a fake host/config.
+  const protSessions = {
+    ses_base: { id: 'ses_base', agent: 'build', title: 'base', location: { directory: wsA } },
+    ses_child2: {
+      id: 'ses_child2',
+      parentID: 'ses_base',
+      agent: 'explore',
+      title: 'child of base',
+      location: { directory: wsA }
+    },
+    ses_opt: { id: 'ses_opt', agent: 'build', title: 'options protected', location: { directory: wsA } },
+    ses_plain: { id: 'ses_plain', agent: 'build', title: 'plain', location: { directory: wsA } }
+  };
+  const fakeCtx = {
+    location: { directory: wsA },
+    session: {
+      async get({ sessionID }) {
+        const info = protSessions[sessionID];
+        if (!info) throw new Error(`Session not found: ${sessionID}`);
+        return structuredClone(info);
+      },
+      async list() {
+        return { data: structuredClone(Object.values(protSessions)) };
+      }
+    }
+  };
+  const fakeActions = {
+    ctx: fakeCtx,
+    // Simulates the merged runtime list: current file protect + option-only ses_opt.
+    readConfig: () => ({ protect: [...new Set([...readConfigProtect(), 'ses_opt'])] }),
+    resolveTarget: async raw => ({ sessionID: String(raw), info: protSessions[raw] }),
+    resolveMode: () => ({ mode: 'queue', forced: false }),
+    senderLabel: () => 'tester',
+    listSessions: async () => []
+  };
+  writeCfg({ protect: ['ses_base'] });
+  const preview = await protectAction(fakeActions, {
+    target: 'ses_child2',
+    enable: true,
+    confirm: false
+  });
+  expect(
+    'C7 protectAction confirm:false previews without writing',
+    preview.ok === true &&
+      preview.preview === true &&
+      preview.action === 'protect' &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base']),
+    JSON.stringify(preview)
+  );
+  const enabled = await protectAction(fakeActions, { target: 'ses_plain', enable: true, confirm: true });
+  expect(
+    'C7 protectAction enable adds the sid to collab.json protect',
+    enabled.ok === true &&
+      enabled.action === 'protect' &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base', 'ses_plain']),
+    JSON.stringify({ result: enabled.detail, protect: readCfg().protect })
+  );
+  const disabled = await protectAction(fakeActions, { target: 'ses_plain', enable: false, confirm: true });
+  expect(
+    'C7 protectAction disable removes a direct-only sid with no remaining protection',
+    disabled.ok === true &&
+      disabled.action === 'unprotect' &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base']),
+    JSON.stringify(disabled.detail)
+  );
+  const inheritedRefusal = await protectAction(fakeActions, {
+    target: 'ses_child2',
+    enable: false,
+    confirm: true
+  });
+  expect(
+    'C7 protectAction refuses unprotect for a lineage-inherited session (no write)',
+    inheritedRefusal.ok === false &&
+      /继承/.test(inheritedRefusal.detail) &&
+      /ses_base/.test(inheritedRefusal.detail) &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base']),
+    JSON.stringify(inheritedRefusal.detail)
+  );
+  const optionsRefusal = await protectAction(fakeActions, {
+    target: 'ses_opt',
+    enable: false,
+    confirm: true
+  });
+  expect(
+    'C7 protectAction refuses unprotect when protection comes from options.protect (no write)',
+    optionsRefusal.ok === false &&
+      /options/.test(optionsRefusal.detail) &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base']),
+    JSON.stringify(optionsRefusal.detail)
+  );
+  // Q8 overlap refusal: removing a direct entry must leave no effective
+  // protection behind (options/built-in or an ancestor still protecting it).
+  const overlapSessions = {
+    ses_ovl_parent: { id: 'ses_ovl_parent', agent: 'build', title: 'overlap parent', location: { directory: wsA } },
+    ses_ovl_child: {
+      id: 'ses_ovl_child',
+      parentID: 'ses_ovl_parent',
+      agent: 'build',
+      title: 'direct + ancestor',
+      location: { directory: wsA }
+    },
+    ses_ovl_opt: { id: 'ses_ovl_opt', agent: 'build', title: 'direct + options', location: { directory: wsA } },
+    ses_direct_only: { id: 'ses_direct_only', agent: 'build', title: 'direct only', location: { directory: wsA } }
+  };
+  const overlapCtx = options => ({
+    location: { directory: wsA },
+    options,
+    session: {
+      async get({ sessionID }) {
+        const info = overlapSessions[sessionID];
+        if (!info) throw new Error(`Session not found: ${sessionID}`);
+        return structuredClone(info);
+      },
+      async list() {
+        return { data: structuredClone(Object.values(overlapSessions)) };
+      }
+    }
+  });
+  const overlapActions = (options, protect) => ({
+    ctx: overlapCtx(options),
+    readConfig: () => ({ protect }),
+    resolveTarget: async raw => ({ sessionID: String(raw), info: overlapSessions[raw] }),
+    resolveMode: () => ({ mode: 'queue', forced: false }),
+    senderLabel: () => 'tester',
+    listSessions: async () => []
+  });
+
+  writeCfg({ protect: ['ses_ovl_parent', 'ses_ovl_child'] });
+  const directPlusAncestor = await protectAction(
+    overlapActions({}, reachCfgProtect()),
+    { target: 'ses_ovl_child', enable: false, confirm: true }
+  );
+  expect(
+    'C7 protectAction refuses unprotect when the direct entry is also protected by an ancestor (no write)',
+    directPlusAncestor.ok === false &&
+      /继承/.test(directPlusAncestor.detail) &&
+      directPlusAncestor.detail.includes('ses_ovl_parent') &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_ovl_parent', 'ses_ovl_child']),
+    JSON.stringify({ detail: directPlusAncestor.detail, protect: readCfg().protect })
+  );
+
+  writeCfg({ protect: ['ses_ovl_opt'] });
+  const directPlusOptions = await protectAction(
+    overlapActions({ protect: ['ses_ovl_opt'] }, ['ses_ovl_opt']),
+    { target: 'ses_ovl_opt', enable: false, confirm: true }
+  );
+  expect(
+    'C7 protectAction refuses unprotect when the direct entry is also in options.protect (no write)',
+    directPlusOptions.ok === false &&
+      /options/.test(directPlusOptions.detail) &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_ovl_opt']),
+    JSON.stringify({ detail: directPlusOptions.detail, protect: readCfg().protect })
+  );
+
+  writeCfg({ protect: ['ses_direct_only'] });
+  const directOnlyPreview = await protectAction(
+    overlapActions({}, reachCfgProtect()),
+    { target: 'ses_direct_only', enable: false, confirm: false }
+  );
+  const directOnlyRemoved = await protectAction(
+    overlapActions({}, reachCfgProtect()),
+    { target: 'ses_direct_only', enable: false, confirm: true }
+  );
+  expect(
+    'C7 protectAction unprotect previews then removes a direct-only entry (no other protection remains)',
+    directOnlyPreview.ok === true &&
+      directOnlyPreview.preview === true &&
+      directOnlyRemoved.ok === true &&
+      directOnlyRemoved.action === 'unprotect' &&
+      JSON.stringify(readCfg().protect) === JSON.stringify([]),
+    JSON.stringify({
+      preview: directOnlyPreview.preview,
+      result: directOnlyRemoved.detail,
+      protect: readCfg().protect
+    })
+  );
+  writeCfg({ protect: ['ses_base'] });
+
+  const idempotentUnprotect = await protectAction(fakeActions, {
+    target: 'ses_plain',
+    enable: false,
+    confirm: true
+  });
+  expect(
+    'C7 protectAction unprotect is an idempotent ok when the session is not protected at all',
+    idempotentUnprotect.ok === true &&
+      idempotentUnprotect.action === 'unprotect' &&
+      /幂等/.test(idempotentUnprotect.detail) &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base']),
+    JSON.stringify(idempotentUnprotect.detail)
+  );
+  const invalidSid = await protectAction(fakeActions, { target: 'not-a-sid', enable: true, confirm: true });
+  const missingSid = await protectAction(fakeActions, { target: 'ses_missing', enable: true, confirm: true });
+  expect(
+    'C7 protectAction rejects invalid/missing target sids readably with no write',
+    invalidSid.ok === false &&
+      /格式不合法/.test(invalidSid.detail) &&
+      missingSid.ok === false &&
+      /不存在|不可读/.test(missingSid.detail) &&
+      JSON.stringify(readCfg().protect) === JSON.stringify(['ses_base']),
+    JSON.stringify({ invalid: invalidSid.detail, missing: missingSid.detail })
+  );
+  writeCfg('{ bad again');
+  const badConfigAction = await protectAction(fakeActions, { target: 'ses_plain', enable: true, confirm: true });
+  expect(
+    'C7 protectAction reports malformed collab.json as ok:false without overwriting it',
+    badConfigAction.ok === false &&
+      /JSON/.test(badConfigAction.detail) &&
+      readFileSync(configPath, 'utf8') === '{ bad again',
+    badConfigAction.detail
+  );
+  writeCfg({ protect: [] });
+}
 
 /* ------------------------------------- 7. Desktop GUI manifest (Psychoscript) */
 

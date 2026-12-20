@@ -939,7 +939,7 @@ export function createToolKit(deps: ToolDeps): ToolKit {
           : '';
       throw invalid(
         `拒绝投递：目标 ${sessionID}${alias ? `（别名 ${alias}）` : ''} ${where}在 protect 名单内` +
-          `（${CONFIG_PATH} 的 protect + 内置硬名单，覆盖其任意层级子会话）。未发送任何内容。${hint}`
+          `（${CONFIG_PATH} / options 的 protect 名单，覆盖其任意层级子会话）。未发送任何内容。${hint}`
       );
     }
     if (context?.sessionID && context.sessionID === sessionID) {

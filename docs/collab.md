@@ -378,8 +378,10 @@ opencode plugin add @inf-studio/collab@0.1.0
 空闲也会被唤醒；文件只作证据与兜底。`report.enabled:false` 关闭投递但仍落盘（回滚开关）。
 目标命中 `protect`（含血缘）时**不投递**只落盘。详见 §11.8。
 
-`protect` 与 `readonlyAgents` 都是**累加**的：内置硬名单（schema 会话、本会话）与内置只读 agent 名单
-（`explore`/`plan`）永远生效，配置文件只能加、不能减。
+`protect` 与 `readonlyAgents` 都是**累加**的：`protect` 合并内置名单（0.11.x Q7 起为空数组）、`options.protect`、
+`collab.json` 的 `protect` 三份；`readonlyAgents` 的内置只读 agent 名单（`explore`/`plan`）永远生效。
+配置文件与侧栏 UI 只能加、不能减内置/`options` 提供的保护——侧栏「解除保护」只从 `collab.json` 的
+`protect` 移除 sid，遇到父会话血缘继承或 `options.protect` 来源时按钮禁用并说明，服务端 `protectAction` 同样可读拒绝且不写。
 
 `protect` 是**血缘**护栏，不是纯 id 列表：目标本身在名单内，或它的任一祖先（`Session.Info.parentID` 链，
 最多上溯 `MAX_LINEAGE_DEPTH=8` 级、带环保护）在名单内，一律拒绝投递 —— 派生一个子会话
@@ -406,11 +408,11 @@ opencode plugin add @inf-studio/collab@0.1.0
 
 `request` / `note` / `steer`、旁观会话、其它 `bid`、「目标受保护但不是这单发起方」，以及**已闭环的单**
 （`done` / `blocked` / `expired` —— 没什么可回执了）一律仍然 fail-closed；
-`BUILTIN_PROTECT` 与血缘判定不变。放行只影响投递，**不改**广播记录状态（闭环仍由回执解析负责）。
+`protect` 名单（内置名单 0.11.x 起为空数组）与血缘判定不变。放行只影响投递，**不改**广播记录状态（闭环仍由回执解析负责）。
 闭环后的追加结论走**拉取**而不是推送：承接方 `collab_followup` + 写提案文件，发起方下次注入看到一行只读提示
 （§11.9.3）；插件**不再**为闭环后的单开放任何 push 窗口（0.1.6 起，评审裁定：常设注入面与 protect 目的冲突）。
 
-**要给受保护线送东西**：投递仍然一律拒绝（`BUILTIN_PROTECT` 是单向硬边界，不变）。
+**要给受保护线送东西**：投递仍然一律拒绝（`protect` 名单是单向硬边界，不变）。
 唯一合规路径是 §11.12 的**受保护目标请求队列**（`collab_request_owner`）：写一条队列项，对方下次运行在自己的
 `context` 注入里看到一行只读提示——这是 **pull**，不是投递，不存在绕过护栏的通道。
 
@@ -621,7 +623,7 @@ cron 由 owner 决定是否安装（脚本本身不自动跑）：
 */15 * * * * cd /data/project/collab && node scripts/collab-triage.mjs --notify collab-maintainer >> /tmp/collab-triage.log 2>&1
 ```
 
-**边界**：不上传网络（除 `report.to` 的单条 `note`）；不新增依赖；不改 `BUILTIN_PROTECT`；
+**边界**：不上传网络（除 `report.to` 的单条 `note`）；不新增依赖；不改 `protect` 名单与血缘判定（内置名单 0.11.2 起为空）；
 不自动关闭挂起单（只提示/上报）。回滚 = 删 `collab-reports/`、配置去掉 `report`、`git restore -- src/`。
 
 ### 11.9 送达确认（ack）、受限重发、闭环后追加（0.1.6）
@@ -1346,7 +1348,7 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 | 图 | `ui.canvas`：**`viewBox` 是 `[width, height]` 二元组**（不是 SVG 四元组）；所有 `CanvasOp` 坐标要自己平移到视图坐标（world − box.x/box.y），命中测试仍用世界坐标 |
 | 面板状态 | `PanelState = closed/listed/selected/visible`；`+` 菜单项 **不设 `opened`**（宿主因此在任何状态都提供入口；中文标题「协作」），点击调用 `OpenPanel` 打开或聚焦现有面板（不 toggle/close）。`list` 使面板成为 instance panel → `OpenPanel(id,{instance:id, sessionId?})` |
 | 可见性 | 无 DOM `document.hidden`；订阅 `App.VisibilityChanged`：隐藏 stop、恢复 start（复用单 timer） |
-| i18n | `gui/locales/en.json` / `zh.json`（flat key，当前各 136，集合相等）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
+| i18n | `gui/locales/en.json` / `zh.json`（flat key，当前各 143，集合相等）经 `I18n.T`；**locale 必须进所有 memo/each 的 version**，否则切语言缓存不重建 |
 | 已知限制 | 2.6.x `Session` 无 prompt `pending` 字段：会话头第四个数「宿主排队」显示 **`n/a`**（`header.na`，不再假 0；若宿主真有 `pending.list` 仍显示真实数字） |
 | 真机反馈（rc.2） | ① 看板：根列不滚动，`split` `align:"stretch"` + 侧栏/详情 `h:"full", minH:0` 各自有界滚动，footer 固定在底部不重叠；② 关系图：`canvasSizeOf(PanelProps.width)` 响应式（180–560 点、16:9），overlay 标签字号/高度随 `min(scaleX,scaleY)` 缩放；尺寸进 memo version；③ 宿主排队无 API 时显示 `n/a` |
 | 真机反馈（rc.3） | ① `ui.canvas` 默认**不裁切 `shapes`**（overlay 子节点会被宿主裁切）：声明 `clip: 6`（与 `radius: 6` 一致）把形状与 children 限制在画布圆角内，修复缩放/平移后空节点 + 图形越界；② `zoom≠1` 或 `pan≠{0,0}` 时图例行显示 `graph-reset` 按钮，恢复 1×/居中并清理按压/拖拽/双击状态；③ 节点 overlay 标签 `help` 用完整标题（会话 `title || id`、工作区 `baseName || 全局`），`GRAPH_LABEL_MAX` 截断不变 |
@@ -1354,7 +1356,7 @@ M6（0.10.x）把 mtime 缓存加回去 → 「同一 mtime 桶二次写」1 条
 **GUI 模块**（`gui/`）：`init.js`（唯一 store + 六入口 + 探针 toast）；`lib/store.js`（2s 单轮询、单飞、切源 adopt/
 迟到丢弃、隐藏暂停、Dispose/abort 清理、`performAction`）；`lib/panel.js`（看板/契约/决策清单/详情/稳定行）；
 `lib/entries.js`（标题栏/计数条/composer pill）；`lib/graph.js`（`ui.canvas` 关系图 + zoom/pan/命中/折叠/标签 overlay）；
-`lib/actions.js`（四动作：Dialog 确认、无 Dialog 两击回退、toast、刷新）；`lib/interact.js` / `format.js`；
+`lib/actions.js`（四动作 + 0.11.x 保护/解除保护：Dialog 确认、无 Dialog 两击回退、toast、刷新）；`lib/interact.js` / `format.js`；
 `lib/core.js`（构建期由 `scripts/gui-core-entry.ts` 打包的 `src/core` 纯逻辑，已提交、`pnpm build` 确定性重建）。
 server/TUI/`src/core/**`/`collab.state` RPC 契约零改动。
 
@@ -1460,6 +1462,41 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 `CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.1 / 0.11.0 记录不变。
 **发布节奏**：先发 `0.11.2-rc.1` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.2`（`latest`）；`0.11.1` 正式版不变。
 
+#### 11.11.14 0.11.2-rc.1 追加（Q7/Q8）：清空内置保护 + 侧栏保护/解除保护
+
+- **清空内置保护（Q7）**：`src/constants.ts` 的 `BUILTIN_PROTECT` 改为 `[]`（`scripts/collab-triage.mjs` 镜像同步）；
+  schema 线 / 长驻主线不再是硬编码保护，保护名单完全由 `collab.json` 的 `protect`（+ `options.protect`）与侧栏
+  UI 管理，任何会话都可保护/解除保护；server 侧投递/授权/promote/归档等硬拒绝与血缘判定保持不变（只按名单）。
+- **配置写路径**：`src/config.ts` 新增 `readConfigProtect()`（仅返回文件原始 protect，快照 `protectedDirect` 来源）
+  与 `setDirectProtect(sid, enabled)`：读 `COLLAB_CONFIG`/默认 `collab.json`，保留全部未知字段，`tmp+rename` 原子写，
+  缺文件可创建，坏 JSON / 顶层非对象 / `protect` 非数组返回可读拒绝且**不覆盖**原文件；幂等（已存在/已移除不重写）。
+  配置读取 stamp 纳入 `mtimeMs/ctimeMs/size/ino`（尽力而为的缓存键，非内容哈希）；`readConfigProtect()` 静默读文件，坏配置返回 `[]` 且不刷日志。
+  **已知边界**：`setDirectProtect` 用 `tmp+rename` 保证原子性但不加跨进程锁；当前只有插件进程内单入口调用，若有多个进程同时改写同一 `collab.json` 需人工避免。
+- **RPC / core**：新增 `protectAction`（`src/core/actions.ts`，`ActionName` 扩 `protect|unprotect`），`collab.state`
+  新增 `protect` / `unprotect`（输入 `{target, session}`，ActionReceipt，白名单仍无 path/command/shell），methods 顺序
+  严格为 `snapshot,escalate,freeze,unfreeze,archive,protect,unprotect`；每次调用追加一行审计（成功/失败都写）；sid
+  校验 `ses_…` 格式且宿主会话存在；`unprotect` 移除直接列名前判断「移除后是否仍受保护」：仍由 `options.protect`/内置名单或任一层祖先保护 → 可读 `ok:false` 且不写；仅直接列名且无其他保护时移除；未保护
+  时 `unprotect` 幂等 `ok:true`；配置写失败返回 `ok:false` 不吞错。
+- **快照**：`SnapshotSource.protectDirect?()` 可选（`src/index.ts` 传 `readConfigProtect`），`buildSnapshot` 仅对直接列名
+  的会话写可选 `protectedDirect:true`（继承后代省略该键，旧形状不变）；`src/rpc.ts` output schema 声明可选
+  `protectedDirect`（不加入 required）；`BoardSession.protectedDirect?` 仅 true 时透传；候选过滤仍只排除 `protected`。
+- **GUI 两入口**：详情动作行在现有四动作/归档子会话后追加 `保护`/`解除保护`（`action:protect` / `action:unprotect`）；
+  每个会话行渲染小按钮 `session-protect:<sid>`（不改变选中/折叠）。未保护 →「保护」；`protectedDirect:true` →
+  「解除保护」可点；仅 `protected:true` →「解除保护」禁用并显示 `action.protectInherited` help（点击只弹 help 错误 toast，
+  0 RPC）；`actions:false` 隐藏全部保护按钮；busy 防重入；沿用 `Dialog.ConfirmAsync` 与无 Dialog 两击回退
+  （armed key 按 `(action, sid)` 隔离）；成功 toast + `store.load()` 一次，失败 toast 保留服务端 detail。
+  行/详情 version 纳入 `protectedDirect` 与 protect 动作 arm/busy 状态（单行重建）。`run('unprotect', sid)` 对
+  snapshot 继承态防御性拒绝。
+- **i18n**：新增 `action.protect` / `action.unprotect` / `action.protectConfirm` / `action.protectDesc` /
+  `action.unprotectConfirm` / `action.unprotectDesc` / `action.protectInherited`；en/zh 各 143 key 且集合相等。
+- **测试**：`test/snapshot-shape.mjs` 100（配置 helper 缺文件可创建/保留字段/幂等/坏 JSON/非对象/非数组、`protectAction` 预览/确认/
+  直接列名与 options/祖先重叠时拒绝且不写、幂等/非法 sid、`protectedDirect` 派生（含 options-only 省略）与 schema、methods 7 项与白名单）；`test/board-shape.mjs` 22
+  （`protectedDirect` 透传）；`test/handoff-harness.mjs` 920（S110：RPC protect/unprotect、配置保留字段、审计、
+  快照标记、坏 JSON 拒绝、内置清空后旧内置会话可归档、配置保护仍拒绝并继承、直接列名+祖先重叠拒绝且保持保护）；`test/readonly-default.mjs` 15；
+  `test/gui-psycho-panel.mjs` 195（行按钮三态、actions:false、稳定行、zh）；`test/gui-psycho-p4.mjs` 156（详情两态/
+  继承禁用/确认/取消/两击/失败/busy/version/init 集成）。`gui/lib/core.js` 由 `pnpm build` 重建（md5
+  `212eafb364476cd91c3885a789222350`，parity 通过）。版本保持 `0.11.2-rc.1`，不 bump/不发布。
+
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 
 D1（缺陷 `d_6180f4ab4fb4368a`）：受保护线（schema 线等 `BUILTIN_PROTECT`）此前**没有任何合规送达路径**——
@@ -1482,7 +1519,7 @@ collab_request_owner { target:"ses_…(受保护)", text:"<一句话请求>", is
 | 标记时机 | 与 §11.9.3 的 F1 一致：`context` hook 在 `event.system.push` **成功之后**才写 `seenAt`；注入抛错 → 不标记，下一轮重试 |
 | 发起方视图 | `collab_list` 追加「我提交给受保护会话的请求：N 条待处理（其中 M 条已被目标读到）」+ ≤3 行明细（`queueId` → 目标短 id / 时间 / 摘要，已读项标 `· 已读`）+ `…还有 N 条`；只读 |
 | 撤回 | `collab_request_owner { id:"q_…", revoke:true, confirm:true }`（可省略 `target`）；**只有发起方**能删自己写的项；`confirm:false` 只预览 |
-| 边界 | 队列**不是**投递通道、不构成送达确认；不会自动变成任务；`BUILTIN_PROTECT` 名单与血缘判定完全不变 |
+| 边界 | 队列**不是**投递通道、不构成送达确认；不会自动变成任务；`protect` 名单（含血统判定）完全不变 |
 
 受保护会话的注入面是**显式白名单**：`[protected]` / `[protected-child]` 只会看到两类行——
 ① §11.9.3 的「提案有闭环后追加」（≤1 行）；② 本节 `[owner-queue]` 行（≤3 行，与 ① 合计 ≤3）。
@@ -1991,20 +2028,22 @@ collab_decisions {
 **回滚**：`git restore -- src/types.ts src/core/verdict.ts src/tools/{decisions,index,status,list}.ts`；
 旧记录没有 `decisions`，回滚后只是不展示（写过的决策仍留在文件里）。
 
-### 11.20 看板快捷动作（加急 / 冻结 / 解冻 / 归档，0.8.0，`board2-actions`）
+### 11.20 看板快捷动作（加急 / 冻结 / 解冻 / 归档 / 保护 / 解除保护，0.8.0 起）
 
 **为什么**：0.8.0 的看板已经把「谁在等、谁被冻结、哪些交接没闭环」画出来了，但要做点什么仍得回终端敲
-`collab_escalate` / `collab_freeze` / `collab_archive`。这一节给面板右详情的动作行：四个按钮，
-**点一下先确认**，再走和工具**同一份**实现。
+`collab_escalate` / `collab_freeze` / `collab_archive`。这一节给面板右详情的动作行：初始四个按钮，
+**点一下先确认**，再走和工具**同一份**实现；0.11.x 追加「保护 / 解除保护」（见 §11.11.14）。
 
 #### RPC（additive）
 
 ```ts
-// src/rpc.ts — `collab.state` 新增四个写方法（读方法 snapshot 不变）
+// src/rpc.ts — `collab.state` 写方法（读方法 snapshot 不变；methods 顺序 snapshot,escalate,freeze,unfreeze,archive,protect,unprotect）
 escalate(input: { target: string; reason?: string; mode?: string; session?: string }): Promise<ActionReceipt>
 freeze(input:   { target: string; scope?: string; until?: number|string; reason?: string; session?: string }): Promise<ActionReceipt>
 unfreeze(input: { target: string; scope?: string; session?: string }): Promise<ActionReceipt>
-archive(input:  { target: string; restore?: boolean; session?: string }): Promise<ActionReceipt>
+archive(input:  { target: string; restore?: boolean; handoff?: boolean; session?: string }): Promise<ActionReceipt>
+protect(input:  { target: string; session?: string }): Promise<ActionReceipt>
+unprotect(input:{ target: string; session?: string }): Promise<ActionReceipt>
 
 interface ActionReceipt { ok: boolean; action: string; target: string; detail: string }
 ```
@@ -2014,7 +2053,7 @@ interface ActionReceipt { ok: boolean; action: string; target: string; detail: s
 | 目标 | `target` = 会话 id（`ses_…`）/ 交接单（`b_…`）/ thread（`t_…`，仅 escalate）/ 绝对路径（`scope:"workspace"`）。`scope` 省略时按 target 推断：`b_…` → `bid`、`/…` → `workspace`、其余 → `session` |
 | 发起方 | `session` = 调用方会话（面板传当前路由会话），只用于**审计 actor**；拿不到记 `actor:"gui"`。RPC handler 本身拿不到 sessionID（宿主只在工具里给），所以由 GUI 显式带入。**加急必须有真实 `session`**：缺失时直接 `ok:false`（否则 prompt 的 `fromSessionID="gui"`，对方无处回执）；`freeze` / `unfreeze` / `archive` 不受影响（仍记 `gui`） |
 | 确认 | GUI 先弹 `ctx.dialogs`（confirm / prompt），确认后才调 RPC；服务端因此**总是执行**（`confirm:true`），不存在「GUI 漏确认但服务端也拒绝」的第二套语义 |
-| 复用 | 四个方法调用 `src/core/actions.ts` 的 `escalateAction` / `freezeAction` / `archiveAction`——工具（`collab_escalate` / `collab_freeze` / `collab_archive`）调用的**同一批函数**，没有第二份规则 |
+| 复用 | 写方法调用 `src/core/actions.ts` 的 `escalateAction` / `freezeAction` / `archiveAction` / `protectAction`——工具（`collab_escalate` / `collab_freeze` / `collab_archive`）与看板调用的**同一批函数**，只有一份名单/血缘规则 |
 | 失败 | 可读拒绝（protected / 冻结 / 校验 / 宿主拒绝写入）返回 `ok:false` + `detail`（不抛）；只有传输层失败才让 RPC reject。面板对两种都只弹 toast，不崩（R6） |
 
 #### 门禁（服务端强制，GUI 不可绕过）
@@ -2024,6 +2063,7 @@ interface ActionReceipt { ok: boolean; action: string; target: string; detail: s
 | `escalate` | **protected（含血缘）→ 拒绝**：`ok:false`、**0 条 prompt、0 个队列项**（看板点击不是 `collab_request_owner` 的请求，不代写队列）。**工具路径不变**：`collab_escalate` 对 protected 仍写 1 条 `priority:"urgent"` 队列项 + 0 prompt（0.6.0 语义）；两条入口由 `escalateAction({ protected:"queue"\|"refuse" })` 区分，名单 / 血缘 / 拒绝文本只有一份。只读 agent（`explore` / `plan`）→ 强制 `queue`（回执 `forced`）。目标被冻结（会话 / 工作区 / 该 bid）→ **拒绝**，先解冻。5 分钟同 `bid` + 同 `reason` 仍只刷新 `urgentAt` |
 | `freeze` / `unfreeze` | 复用 `freezeAction`：写 `~/.config/opencode/collab-freeze.json`（读-合并-写）；受保护目标**0 prompt**（改为一条 urgent owner-queue 项）；`unfreeze` = `freeze:false`（幂等 no-op） |
 | `archive` | 复用 `archiveAction`：`archived:true`（`archive ≠ delete`），`restore:true` 恢复；**`[protected*]` 拒绝**且不 PATCH；只写交接记录的 `archivedAt` |
+| `protect` / `unprotect` | 复用 `protectAction`：只改 `collab.json` 的 `protect` 数组（保留其他字段、`tmp+rename` 原子写、幂等）；校验 `ses_…` 与宿主会话存在；`unprotect` 对父会话继承或 `options.protect` 来源可读拒绝且不写；配置坏 JSON/非数组/不可写返回 `ok:false` |
 | 只读回归 | `snapshot` 仍然零写入（不写审计、不投递、不改任何文件），这条由 S108 用 mtime + 计数断言 |
 
 #### 审计（R5）
@@ -2041,8 +2081,8 @@ interface ActionReceipt { ok: boolean; action: string; target: string; detail: s
 
 #### GUI
 
-- 右详情动作行四个按钮：`加急` / `冻结` / `解冻` / `归档`（`data-collab-action="…"`）；
-  加急弹 `dialogs.prompt`（理由，默认一行）→ `dialogs.confirm`；其余三个直接 `dialogs.confirm`（归档 `danger`）。
+- 右详情动作行按钮：`加急` / `冻结` / `解冻` / `归档` / `保护`/`解除保护`（`data-collab-action="…"`）；
+  加急弹 `dialogs.prompt`（理由，默认一行）→ `dialogs.confirm`；其余直接 `dialogs.confirm`（归档 `danger`，保护/解除保护非危险色）。每个会话行另有 `保护`/`解除保护` 小按钮（不改选中/折叠）；继承或 `options.protect` 来源的解除按钮禁用并给 help。
 - 确认 → RPC → **toast**（成功 `success` / 失败 `error`，描述用服务端 `detail`）；成功后 `store.load()`
   **刷新一次**（不新增轮询，不复制 2 s 定时器）。
 - **已知限制**：窗口没有 `ctx.dialogs`（老宿主 / 测试宿主）时降级为**两步点击**——第一次点只「上膛」
@@ -3189,7 +3229,7 @@ collab_handoff { target:"ses_…", text, confirm:true }       # 指定目标
 16. **受保护目标只有队列，没有送达（0.4.0，D1）**：`collab_request_owner` 写的是**队列文件**，
     目标会话只在自己的 `context` 注入里看到 ≤3 行只读提示（每条一次；与「闭环后追加」合计 ≤3、
     同一提案只渲染 `at` 最新的一条，§11.12.1）。它不是投递：没有 prompt、没有 ack、
-    没有任何「已送达」语义，也不会自动变成任务；对端不看（会话不运行）就永远不消费。`BUILTIN_PROTECT` 与血缘判定不变。
+    没有任何「已送达」语义，也不会自动变成任务；对端不看（会话不运行）就永远不消费。`protect` 名单与血缘判定不变。
 17. **spawn 会话归档 ≠ 删除（0.5.0，§11.13）**：`PATCH /api/session/{id} { archived:true }` 只是把会话从列表里
     隐藏，**归档路径不调用 DELETE**，会话与消息都还在，`restore:true` 原样恢复；`bid` 记录的 `state` / `receipt`
     / `followUps` 一律不变（只多一个 `archivedAt`）。自动路径要求「终态 + 防抖 10 分钟 + idle + 非 protected
