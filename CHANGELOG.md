@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+## [0.11.2-rc.2] - 2026-12-20
+
+> **预发布（dist-tag `next`）**：在 `0.11.2-rc.1` 基础上追加：清空内置保护名单 + 侧栏保护/解除保护
+> （详情动作行与会话行小按钮，写 `collab.json` `protect`，新增 `collab.state.protect/unprotect` 与 `protectedDirect`
+> 快照标记）。真机验收通过后转正 `0.11.2`（`latest`）。
+
 ### Added
 
 - **侧栏保护/解除保护（Q8）**：`collab.json` 的 `protect` 数组新增 UI 管理入口——选中会话详情动作行与每个会话行
@@ -33,7 +39,8 @@
 - **清空内置保护（Q7）**：`src/constants.ts` 的 `BUILTIN_PROTECT` 改为空数组（`scripts/collab-triage.mjs` 镜像同步）；
   保护名单完全由 `collab.json` 的 `protect` + `options.protect` 与侧栏 UI 管理，任何会话都可保护/解除保护。
   投递/授权/切换 agent/归档等硬拒绝与血缘继承语义保留（只按实际配置名单判定）；相关测试改为配置夹具并保留保护覆盖。
-  `README.md` / `docs/collab.md` / `.trellis/spec/frontend/opencode-plugin-ui.md` 同步。版本仍为 `0.11.2-rc.1`（不 bump/不发布）。
+  `README.md` / `docs/collab.md` / `.trellis/spec/frontend/opencode-plugin-ui.md` 同步。版本 bump `0.11.2-rc.2`
+  （`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts` 一致），发布到 dist-tag `next`。
 
 ## [0.11.2-rc.1] - 2026-12-20
 

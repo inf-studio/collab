@@ -1462,7 +1462,7 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
 `CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.1 / 0.11.0 记录不变。
 **发布节奏**：先发 `0.11.2-rc.1` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.2`（`latest`）；`0.11.1` 正式版不变。
 
-#### 11.11.14 0.11.2-rc.1 追加（Q7/Q8）：清空内置保护 + 侧栏保护/解除保护
+#### 11.11.14 0.11.2-rc.2：清空内置保护 + 侧栏保护/解除保护（`12-20-sidebar-archive-actions` 第二轮，预发布 dist-tag `next`）
 
 - **清空内置保护（Q7）**：`src/constants.ts` 的 `BUILTIN_PROTECT` 改为 `[]`（`scripts/collab-triage.mjs` 镜像同步）；
   schema 线 / 长驻主线不再是硬编码保护，保护名单完全由 `collab.json` 的 `protect`（+ `options.protect`）与侧栏
@@ -1495,7 +1495,14 @@ title/sid 按钮（`minW:28` 不截断 3 位数），行缩进 `pl: 4 + depth ×
   快照标记、坏 JSON 拒绝、内置清空后旧内置会话可归档、配置保护仍拒绝并继承、直接列名+祖先重叠拒绝且保持保护）；`test/readonly-default.mjs` 15；
   `test/gui-psycho-panel.mjs` 195（行按钮三态、actions:false、稳定行、zh）；`test/gui-psycho-p4.mjs` 156（详情两态/
   继承禁用/确认/取消/两击/失败/busy/version/init 集成）。`gui/lib/core.js` 由 `pnpm build` 重建（md5
-  `212eafb364476cd91c3885a789222350`，parity 通过）。版本保持 `0.11.2-rc.1`，不 bump/不发布。
+  `212eafb364476cd91c3885a789222350`，parity 通过）。
+
+**发布（0.11.2-rc.2，dist-tag `next`）**：在 `0.11.2-rc.1` 基础上版本四处一致 bump 到 `0.11.2-rc.2`
+（`package.json` / `gui/plugin.toml` / `gui/init.js` / `src/constants.ts`），`test/gui-psycho-panel.mjs` 版本字面量与探针正则同步。
+发布门禁：`pnpm test` 19 套全绿（测试计数见上）、`pnpm typecheck`、`npx tsc --noEmit -p gui`、`node scripts/check-skill.mjs`、
+`git diff --check` 全过；`gui/lib/core.js` md5 仍为 `212eafb364476cd91c3885a789222350`（parity 通过）；en/zh 各 143 key。
+`CHANGELOG.md` / `README.md` / 本节与 spec 同步，历史 0.11.2-rc.1 / 0.11.1 / 0.11.0 记录不变。
+**发布节奏**：先发 `0.11.2-rc.2` 到 `next` 做 mac/Linux 真机验收，通过后转正 `0.11.2`（`latest`）；`0.11.1` 正式版不变。
 
 ### 11.12 受保护目标请求队列（`collab_request_owner`，0.4.0）
 
