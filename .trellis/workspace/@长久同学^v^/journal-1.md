@@ -183,3 +183,9 @@
 - 实现提交 `a5cee2e`：`collab.state.archive` 可选 `handoff:bool` 记录级分支（只 `mergeArchive`，methods 顺序/白名单不变）；snapshot `protected` 祖先链派生（source 可选，无命中不写键）；GUI 侧栏 orphan 展开/复制/归档/恢复 + 已归档折叠段；三入口批量归档（确认/两击回退/部分失败汇总/成功仅 refresh 一次/排除 routed+selected+protected）；en/zh 各 136 key；core.js md5 `3e52e79d71f7dfbb83fab81fb863b3e9`。
 - 复核：首轮 FAIL（1 必改：无 Dialog armed 的 handoff scope key 前缀不一致导致行 version 不刷新；1 口径：候选未排除侧栏 selected）→ 修复并补真实 `init.js` 集成测试 + selected 排除（panel 187 / p4 127）→ 复审 PASS；门禁 19 套全绿、typecheck/gui tsc/check-skill/diff-check 通过。
 - 发布准备复核 PASS；提交 `e7199e8` / tag `v0.11.2-rc.1`，CI **50515764820 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.1`；Linux 安装并 reload `collab:active:v0.11.2-rc.1`（features 全 true）；mac 2.6.4 CLI 安装 + 配置更新（cache `collab@0.11.2-rc.1`，plugin.toml rc.1），待重启 Desktop 真机验收；通过后发 `0.11.2` 正式版并归档任务。
+
+## 2026-12-20 · 0.11.2-rc.2 预发布（移除内置保护 + 侧栏保护/解除保护）
+
+- 用户追加：移除两项内置保护（`BUILTIN_PROTECT=[]`）；侧栏详情动作行 + 每行小按钮新增保护/解除保护（写 `collab.json` `protect`，新增 RPC `protect`/`unprotect`、快照 `protectedDirect`、审计；继承/options 来源禁用并说明）。
+- 实现提交 `ab063d6`；首轮复核 FAIL（unprotect direct+options/祖先重叠未拒绝；README/SKILL/docs 计数与旧内置硬名单表述；缺真实 init 无 Dialog protect 两击集成/弱断言）→ 修复并补测 → 冷上下文复审 PASS；门禁 19 套全绿（handoff 920 / snapshot 100 / readonly 15 / panel 195 / p4 156），core.js md5 `212eafb364476cd91c3885a789222350`。
+- 发布准备复核 PASS；提交 `5568160` / tag `v0.11.2-rc.2`，CI **50565833633 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.2`；Linux 安装并 reload `collab:active:v0.11.2-rc.2`（features 全 true）；mac 2.6.4 CLI 安装 + 配置（cache `collab@0.11.2-rc.2`，本机无 collab.json protect 配置），待重启 Desktop 真机验收；通过后发 `0.11.2` 正式版并归档任务。

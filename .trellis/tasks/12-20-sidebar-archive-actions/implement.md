@@ -89,3 +89,10 @@
 
 - 首轮复核 FAIL（应修 3，无阻塞）：unprotect 直接列名+options/祖先重叠未拒绝；README/SKILL/docs 计数与内置硬名单旧措辞；缺真实 init 无 Dialog protect 两击集成测试与弱断言。
 - 修复并补测（config stamp 纳 ctime/ino、readConfigProtect 静默读、stale 注释清理；snapshot-shape 100 / handoff-harness 920 / gui-psycho-panel 195 / gui-psycho-p4 156）；冷上下文复审 **PASS**；core.js md5 `212eafb364476cd91c3885a789222350`。
+
+## 0.11.2-rc.2 预发布记录（Q7/Q8）
+
+- 用户第二轮追加：移除两项内置保护；侧栏详情动作行 + 会话行小按钮新增保护/解除保护（写 collab.json protect）。
+- 实现提交 `ab063d6`；首轮复核 FAIL（应修 3：unprotect 重叠保护未拒绝、文档计数/SKILL 旧内置硬名单说法、缺真实 init 无 Dialog protect 两步集成与弱断言）→ 修复并补测 → 冷上下文复审 PASS。
+- 发布准备复核 PASS；发布提交 `5568160` / tag `v0.11.2-rc.2`，CI **50565833633 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.2`。
+- Linux 安装并 reload（`collab:active:v0.11.2-rc.2`，features 全 true）；mac 2.6.4 CLI 安装 + 配置保留 `allowWrite:true`（cache `collab@0.11.2-rc.2`，plugin.toml rc.2，本机无 collab.json protect 配置），待重启 Desktop 真机验收。
