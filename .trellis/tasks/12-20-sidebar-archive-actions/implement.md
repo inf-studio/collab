@@ -96,3 +96,10 @@
 - 实现提交 `ab063d6`；首轮复核 FAIL（应修 3：unprotect 重叠保护未拒绝、文档计数/SKILL 旧内置硬名单说法、缺真实 init 无 Dialog protect 两步集成与弱断言）→ 修复并补测 → 冷上下文复审 PASS。
 - 发布准备复核 PASS；发布提交 `5568160` / tag `v0.11.2-rc.2`，CI **50565833633 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.2`。
 - Linux 安装并 reload（`collab:active:v0.11.2-rc.2`，features 全 true）；mac 2.6.4 CLI 安装 + 配置保留 `allowWrite:true`（cache `collab@0.11.2-rc.2`，plugin.toml rc.2，本机无 collab.json protect 配置），待重启 Desktop 真机验收。
+
+## 正式版记录（0.11.2）
+
+- 用户确认 rc.2 验收通过（回复 ok），发布正式版 `0.11.2`。
+- 发布准备复核 PASS；提交 `44d1136` / tag `v0.11.2`；CI **50568849727 success**；dist-tags `latest: 0.11.2` / `next: 0.11.2`（已把 next 从 rc.2 同步到正式版）。
+- 安装：Linux `collab:active:v0.11.2`（features 全 true）；mac Desktop 已升 2.6.5 CLI（`2.6.5-x64-e2a1d0f45938`），cache `collab@0.11.2`（package/toml 均 0.11.2），配置保留 `allowWrite:true`，待重启 Desktop 生效。
+- 门禁：`pnpm test` 19 套全绿（handoff-harness 920 / snapshot-shape 100 / readonly-default 15 / gui-psycho-panel 195 / gui-psycho-p4 156）、typecheck、gui tsc、check-skill、diff-check 通过；`gui/lib/core.js` md5 `212eafb364476cd91c3885a789222350`；en/zh 各 143 key。

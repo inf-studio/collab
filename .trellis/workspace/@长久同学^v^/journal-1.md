@@ -189,3 +189,9 @@
 - 用户追加：移除两项内置保护（`BUILTIN_PROTECT=[]`）；侧栏详情动作行 + 每行小按钮新增保护/解除保护（写 `collab.json` `protect`，新增 RPC `protect`/`unprotect`、快照 `protectedDirect`、审计；继承/options 来源禁用并说明）。
 - 实现提交 `ab063d6`；首轮复核 FAIL（unprotect direct+options/祖先重叠未拒绝；README/SKILL/docs 计数与旧内置硬名单表述；缺真实 init 无 Dialog protect 两击集成/弱断言）→ 修复并补测 → 冷上下文复审 PASS；门禁 19 套全绿（handoff 920 / snapshot 100 / readonly 15 / panel 195 / p4 156），core.js md5 `212eafb364476cd91c3885a789222350`。
 - 发布准备复核 PASS；提交 `5568160` / tag `v0.11.2-rc.2`，CI **50565833633 success**；dist-tags `latest: 0.11.1` / `next: 0.11.2-rc.2`；Linux 安装并 reload `collab:active:v0.11.2-rc.2`（features 全 true）；mac 2.6.4 CLI 安装 + 配置（cache `collab@0.11.2-rc.2`，本机无 collab.json protect 配置），待重启 Desktop 真机验收；通过后发 `0.11.2` 正式版并归档任务。
+
+## 2026-12-20 · 0.11.2 正式版（侧栏归档/交接操作 + 移除内置保护/侧栏保护）
+
+- rc.2 真机验收通过（用户回复 ok），发布准备复核 PASS；提交 `44d1136` / tag `v0.11.2`；CI **50568849727 success**；dist-tags `latest: 0.11.2` / `next: 0.11.2`（next 已从 rc.2 同步）。
+- 门禁 19 套全绿（920/15/100/195/156 等）、typecheck/gui tsc/check-skill/diff-check 通过；core.js md5 `212eafb364476cd91c3885a789222350`；en/zh 143 key。
+- 安装：Linux `collab:active:v0.11.2`（features 全 true）；mac Desktop 已升 2.6.5 CLI，cache `collab@0.11.2`（plugin.toml 0.11.2），配置保留 `allowWrite:true`，重启 Desktop 生效。任务归档。
